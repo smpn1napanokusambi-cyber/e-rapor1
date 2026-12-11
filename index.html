@@ -48,7 +48,7 @@
   <style id="dynamic-page-size">
     @page {
       size: 210mm 297mm;
-      margin: 12mm 14mm;
+      margin: 0mm;
     }
   </style>
 
@@ -219,7 +219,7 @@
         width: 100% !important;
         min-height: auto !important;
         margin: 0 !important;
-        padding: 0 !important;
+        padding: 12mm 14mm !important;
         border: none !important;
         box-shadow: none !important;
         page-break-after: always;
@@ -3493,9 +3493,9 @@
       const styleTag = document.getElementById('dynamic-page-size');
       if (!styleTag) return;
       if (state.printPaper === 'F4') {
-        styleTag.textContent = `@page { size: 215mm 330mm; margin: 12mm 14mm; }`;
+        styleTag.textContent = `@page { size: 215mm 330mm; margin: 0mm; }`;
       } else {
-        styleTag.textContent = `@page { size: 210mm 297mm; margin: 12mm 14mm; }`;
+        styleTag.textContent = `@page { size: 210mm 297mm; margin: 0mm; }`;
       }
     }
 
@@ -3603,7 +3603,12 @@
         renderPrintStudio(container);
         refreshIcons();
       });
-      document.getElementById('btn-do-print').onclick = () => window.print();
+      document.getElementById('btn-do-print').onclick = () => {
+        const prevTitle = document.title;
+        document.title = ' ';
+        window.print();
+        setTimeout(() => { document.title = prevTitle; }, 500);
+      };
     }
 
     function renderStudentRaporPages(sw, kls, ta) {
@@ -3743,22 +3748,22 @@
           <div class="rapor-sheet ${sizeClass}">
             <div style="text-align:center;font-size:13pt;font-weight:bold;margin-bottom:14px;letter-spacing:0.5px;">LAPORAN HASIL BELAJAR</div>
             <!-- Identitas Ringkas 2 Kolom (Tanpa Kop Surat) -->
-            <table class="rapor-info-table" style="margin-bottom:10px;border-bottom:1.5px solid #000;padding-bottom:6px;">
+            <table class="rapor-info-table" style="width:100%;margin-bottom:10px;border-bottom:1.5px solid #000;padding-bottom:6px;">
               <tr>
-                <td style="width:18%;">Nama Peserta Didik</td><td style="width:2%;">:</td><td style="width:36%;font-weight:bold;">${escapeHtml(sw.nama_lengkap)}</td>
-                <td style="width:17%;">Kelas</td><td style="width:2%;">:</td><td style="width:25%;">${escapeHtml(kls?.nama_kelas || '-')}</td>
+                <td style="width:18%;white-space:nowrap;">Nama Peserta Didik</td><td style="width:2%;">:</td><td style="font-weight:bold;">${escapeHtml(sw.nama_lengkap)}</td>
+                <td style="width:1%;white-space:nowrap;padding-left:24px;">Kelas</td><td style="width:1%;">:</td><td style="width:1%;white-space:nowrap;padding-right:0;">${escapeHtml(kls?.nama_kelas || '-')}</td>
               </tr>
               <tr>
-                <td>NIS / NISN</td><td>:</td><td>${escapeHtml(sw.nis || '-')} / ${escapeHtml(sw.nisn || '-')}</td>
-                <td>Fase</td><td>:</td><td>D</td>
+                <td style="white-space:nowrap;">NIS / NISN</td><td>:</td><td>${escapeHtml(sw.nis || '-')} / ${escapeHtml(sw.nisn || '-')}</td>
+                <td style="white-space:nowrap;padding-left:24px;">Fase</td><td>:</td><td style="white-space:nowrap;padding-right:0;">D</td>
               </tr>
               <tr>
-                <td>Sekolah</td><td>:</td><td>${escapeHtml(s.nama_sekolah)}</td>
-                <td>Semester</td><td>:</td><td>${ta ? `${ta.semester} (${ta.semester == 1 ? 'Ganjil' : 'Genap'})` : '-'}</td>
+                <td style="white-space:nowrap;">Sekolah</td><td>:</td><td>${escapeHtml(s.nama_sekolah)}</td>
+                <td style="white-space:nowrap;padding-left:24px;">Semester</td><td>:</td><td style="white-space:nowrap;padding-right:0;">${ta ? `${ta.semester} (${ta.semester == 1 ? 'Ganjil' : 'Genap'})` : '-'}</td>
               </tr>
               <tr>
-                <td>Alamat</td><td>:</td><td>${escapeHtml(s.alamat)}</td>
-                <td>Tahun Pelajaran</td><td>:</td><td>${escapeHtml(ta?.tahun || '-')}</td>
+                <td style="white-space:nowrap;">Alamat</td><td>:</td><td>${escapeHtml(s.alamat)}</td>
+                <td style="white-space:nowrap;padding-left:24px;">Tahun Pelajaran</td><td>:</td><td style="white-space:nowrap;padding-right:0;">${escapeHtml(ta?.tahun || '-')}</td>
               </tr>
             </table>
 
@@ -3838,14 +3843,14 @@
 
             <!-- Tanda Tangan 3 Pihak -->
             <div style="margin-top:18px;font-size:10.5pt;page-break-inside:avoid;">
-              <div style="display:flex;justify-content:space-between;">
-                <div style="width:34%;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+                <div style="width:max-content;white-space:nowrap;text-align:left;">
                   <div>Mengetahui,</div>
                   <div>Orang Tua / Wali</div>
                   <div style="height:54px;"></div>
                   <div>........................................</div>
                 </div>
-                <div style="width:36%;">
+                <div style="width:max-content;white-space:nowrap;text-align:left;">
                   <div>${escapeHtml(s.kelurahan || s.kecamatan || s.kota)}, ${formatTanggalIndo(ta?.tanggal_rapor)}</div>
                   <div>Wali Kelas,</div>
                   <div style="height:54px;"></div>
