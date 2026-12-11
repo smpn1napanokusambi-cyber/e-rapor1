@@ -1502,7 +1502,7 @@
         e.preventDefault();
         const payload = {
           tahun: document.getElementById('ta_tahun').value.trim(),
-          semester: Number(document.getElementById('ta_semester').value),
+          semester: IS_PREVIEW ? Number(document.getElementById('ta_semester').value) : String(document.getElementById('ta_semester').value),
           tanggal_rapor: document.getElementById('ta_tgl').value,
           is_aktif: item ? item.is_aktif : (state.tahun_ajaran.length === 0),
         };
@@ -1669,8 +1669,8 @@
         const waliVal = document.getElementById('k_wali').value;
         const payload = {
           nama_kelas: document.getElementById('k_nama').value.trim(),
-          tingkat: Number(document.getElementById('k_tingkat').value),
-          wali_kelas_id: waliVal ? Number(waliVal) : null,
+          tingkat: IS_PREVIEW ? Number(document.getElementById('k_tingkat').value) : document.getElementById('k_tingkat').value,
+          wali_kelas_id: waliVal ? (IS_PREVIEW ? Number(waliVal) : waliVal) : null,
         };
         setLoading(true);
         try {
@@ -1748,10 +1748,14 @@
       `);
       document.getElementById('form-penugasan').onsubmit = async (e) => {
         e.preventDefault();
+        const gVal = document.getElementById('p_guru').value;
+        const kVal = document.getElementById('p_kelas').value;
+        const mVal = document.getElementById('p_mapel').value;
+        if (!gVal || !kVal || !mVal) { showToast('Harap pilih Guru, Kelas, dan Mata Pelajaran!', 'warning'); return; }
         const payload = {
-          guru_id: Number(document.getElementById('p_guru').value),
-          kelas_id: Number(document.getElementById('p_kelas').value),
-          mapel_id: Number(document.getElementById('p_mapel').value),
+          guru_id: IS_PREVIEW ? Number(gVal) : gVal,
+          kelas_id: IS_PREVIEW ? Number(kVal) : kVal,
+          mapel_id: IS_PREVIEW ? Number(mVal) : mVal,
         };
         setLoading(true);
         try {
@@ -1847,12 +1851,18 @@
           let count = 0;
           for (const r of rows) {
             if (!r.nip || !r.nama_lengkap) continue;
-            await db.insert('guru', {
+            const gPayload = {
               nip: String(r.nip).trim(),
               nama_lengkap: String(r.nama_lengkap).trim(),
               password: String(r.password || '123456'),
-              role: r.role === 'wali_kelas' ? 'wali_kelas' : 'guru_mapel',
-            });
+              role: String(r.role || '').trim() === 'wali_kelas' ? 'wali_kelas' : 'guru_mapel',
+            };
+            if (IS_PREVIEW) {
+              await db.insert('guru', gPayload);
+            } else {
+              const { error: gErr } = await supabase.from('guru').upsert(gPayload, { onConflict: 'nip' });
+              if (gErr) throw gErr;
+            }
             count++;
           }
           await loadAllData();
@@ -2011,21 +2021,27 @@
           for (const r of rows) {
             if (!r.nisn || !r.nama_lengkap) continue;
             const kls = state.kelas.find(k => k.nama_kelas.toLowerCase() === String(r.nama_kelas || '').toLowerCase());
-            await db.insert('siswa', {
-              nis: String(r.nis || ''), nisn: String(r.nisn), nama_lengkap: String(r.nama_lengkap),
-              jenis_kelamin: r.jenis_kelamin === 'P' ? 'P' : 'L',
-              tempat_lahir: String(r.tempat_lahir || ''), tanggal_lahir: String(r.tanggal_lahir || ''),
-              agama: String(r.agama || 'Islam'), status_keluarga: String(r.status_keluarga || 'Anak Kandung'),
-              anak_ke: String(r.anak_ke || '1'), alamat_siswa: String(r.alamat_siswa || ''),
-              no_telp_siswa: String(r.no_telp_siswa || ''), sekolah_asal: String(r.sekolah_asal || ''),
-              diterima_kelas: String(r.diterima_kelas || ''), diterima_tanggal: String(r.diterima_tanggal || ''),
-              nama_ayah: String(r.nama_ayah || ''), nama_ibu: String(r.nama_ibu || ''),
-              pekerjaan_ayah: String(r.pekerjaan_ayah || ''), pekerjaan_ibu: String(r.pekerjaan_ibu || ''),
-              alamat_ortu: String(r.alamat_ortu || ''), telp_ortu: String(r.telp_ortu || ''),
-              nama_wali: String(r.nama_wali || '-'), pekerjaan_wali: String(r.pekerjaan_wali || '-'),
-              alamat_wali: String(r.alamat_wali || '-'), telp_wali: String(r.telp_wali || '-'),
+            const sPayload = {
+              nis: String(r.nis || '').trim(), nisn: String(r.nisn).trim(), nama_lengkap: String(r.nama_lengkap).trim(),
+              jenis_kelamin: String(r.jenis_kelamin || '').trim().toUpperCase().startsWith('P') ? 'P' : 'L',
+              tempat_lahir: String(r.tempat_lahir || '').trim(), tanggal_lahir: r.tanggal_lahir ? String(r.tanggal_lahir).trim() : null,
+              agama: String(r.agama || 'Islam').trim(), status_keluarga: String(r.status_keluarga || 'Anak Kandung').trim(),
+              anak_ke: r.anak_ke && !isNaN(Number(r.anak_ke)) ? Number(r.anak_ke) : null, alamat_siswa: String(r.alamat_siswa || '').trim(),
+              no_telp_siswa: String(r.no_telp_siswa || '').trim(), sekolah_asal: String(r.sekolah_asal || '').trim(),
+              diterima_kelas: String(r.diterima_kelas || '').trim(), diterima_tanggal: r.diterima_tanggal ? String(r.diterima_tanggal).trim() : null,
+              nama_ayah: String(r.nama_ayah || '').trim(), nama_ibu: String(r.nama_ibu || '').trim(),
+              pekerjaan_ayah: String(r.pekerjaan_ayah || '').trim(), pekerjaan_ibu: String(r.pekerjaan_ibu || '').trim(),
+              alamat_ortu: String(r.alamat_ortu || '').trim(), telp_ortu: String(r.telp_ortu || '').trim(),
+              nama_wali: String(r.nama_wali || '-').trim(), pekerjaan_wali: String(r.pekerjaan_wali || '-').trim(),
+              alamat_wali: String(r.alamat_wali || '-').trim(), telp_wali: String(r.telp_wali || '-').trim(),
               foto_base64: '', kelas_id: kls ? kls.id : (state.kelas[0]?.id || null), status: 'Aktif'
-            });
+            };
+            if (IS_PREVIEW) {
+              await db.insert('siswa', sPayload);
+            } else {
+              const { error: sErr } = await supabase.from('siswa').upsert(sPayload, { onConflict: 'nisn' });
+              if (sErr) throw sErr;
+            }
             count++;
           }
           await loadAllData();
@@ -2146,18 +2162,18 @@
           nis: document.getElementById('sw_nis').value.trim(),
           nisn: document.getElementById('sw_nisn').value.trim(),
           nama_lengkap: document.getElementById('sw_nama').value.trim(),
-          kelas_id: Number(document.getElementById('sw_kelas').value),
+          kelas_id: IS_PREVIEW ? Number(document.getElementById('sw_kelas').value) : (document.getElementById('sw_kelas').value || null),
           jenis_kelamin: document.getElementById('sw_jk').value,
           agama: document.getElementById('sw_agama').value.trim(),
           tempat_lahir: document.getElementById('sw_tmp').value.trim(),
-          tanggal_lahir: document.getElementById('sw_tgl').value,
+          tanggal_lahir: document.getElementById('sw_tgl').value || null,
           status_keluarga: document.getElementById('sw_stat_kel').value.trim(),
           anak_ke: document.getElementById('sw_anak_ke').value.trim(),
           alamat_siswa: document.getElementById('sw_alamat').value.trim(),
           no_telp_siswa: document.getElementById('sw_telp').value.trim(),
           sekolah_asal: document.getElementById('sw_asal').value.trim(),
           diterima_kelas: document.getElementById('sw_dit_kls').value.trim(),
-          diterima_tanggal: document.getElementById('sw_dit_tgl').value,
+          diterima_tanggal: document.getElementById('sw_dit_tgl').value || null,
           status: document.getElementById('sw_status').value,
           nama_ayah: document.getElementById('sw_ayah').value.trim(),
           pekerjaan_ayah: document.getElementById('sw_pkj_ayah').value.trim(),
@@ -2324,9 +2340,9 @@
       document.getElementById('form-tp').onsubmit = async (e) => {
         e.preventDefault();
         const payload = {
-          mapel_id: Number(state.tpFilterMapel),
-          tingkat: Number(state.tpFilterTingkat),
-          semester: Number(state.tpFilterSemester),
+          mapel_id: IS_PREVIEW ? Number(state.tpFilterMapel) : state.tpFilterMapel,
+          tingkat: IS_PREVIEW ? Number(state.tpFilterTingkat) : String(state.tpFilterTingkat),
+          semester: IS_PREVIEW ? Number(state.tpFilterSemester) : String(state.tpFilterSemester),
           kode_tp: document.getElementById('tp_kode').value.trim(),
           deskripsi_tp: document.getElementById('tp_desc').value.trim(),
         };
@@ -2569,7 +2585,7 @@
           const sasVal = Number(row.querySelector('.inp-sas').value || 0);
           batch.push({
             tahun_ajaran_id: activeTA.id,
-            siswa_id: Number(row.dataset.siswaId),
+            siswa_id: IS_PREVIEW ? Number(row.dataset.siswaId) : row.dataset.siswaId,
             kelas_id: kelasObj.id,
             mapel_id: mapelObj.id,
             guru_id: state.user.id,
@@ -2792,7 +2808,7 @@
         container.querySelectorAll('.catatan-row').forEach(row => {
           batch.push({
             tahun_ajaran_id: activeTA.id,
-            siswa_id: Number(row.dataset.siswaId),
+            siswa_id: IS_PREVIEW ? Number(row.dataset.siswaId) : row.dataset.siswaId,
             kelas_id: kls.id,
             sakit: Number(row.querySelector('.c-sakit').value || 0),
             izin: Number(row.querySelector('.c-izin').value || 0),
@@ -2900,7 +2916,7 @@
         e.preventDefault();
         const payload = {
           tahun_ajaran_id: activeTA.id,
-          siswa_id: Number(state.ekskulSiswaId),
+          siswa_id: IS_PREVIEW ? Number(state.ekskulSiswaId) : state.ekskulSiswaId,
           nama_ekskul: document.getElementById('ex_nama').value.trim(),
           predikat: document.getElementById('ex_pred').value,
           keterangan: document.getElementById('ex_ket').value.trim(),
