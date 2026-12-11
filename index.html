@@ -334,7 +334,7 @@
         ],
         guru: [
           { id: 1, nip: '198801012015031001', nama_lengkap: 'Ahmad Fauzan, S.Pd.', password: '123', role: 'guru_mapel' },
-          { id: 2, nip: '199002022016032002', nama_lengkap: 'Wa Ode Siti Rahma, S.Pd.', password: '123', role: 'wali_kelas' },
+          { id: 2, nip: '199002022016032002', nama_lengkap: 'Wa Ode Siti Rahma, S.Pd.', password: '123', role: 'guru_mapel,wali_kelas' },
         ],
         kelas: [
           { id: 1, nama_kelas: '7A', tingkat: 7, wali_kelas_id: 2 },
@@ -419,7 +419,9 @@
       nilai: [],
       catatan_rapor: [],
       ekstrakurikuler: [],
-      // UI Filters
+      // UI Filters & Bulk Selection
+      selectedGuruIds: [],
+      selectedSiswaIds: [],
       filterSiswaKelas: '',
       filterSiswaQuery: '',
       tpFilterMapel: '',
@@ -484,6 +486,7 @@
       root.classList.remove('flex');
       root.innerHTML = '';
     }
+    window.closeModal = closeModal;
 
     function confirmDialog(title, message, onConfirm) {
       openModal(`
@@ -534,6 +537,26 @@
 
     function getActiveTA() {
       return state.tahun_ajaran.find(t => t.is_aktif) || state.tahun_ajaran[0] || null;
+    }
+
+    function parseGuruRoles(roleStr) {
+      if (!roleStr) return ['guru_mapel'];
+      const raw = String(roleStr).toLowerCase().trim();
+      if (raw === 'mapel_wali' || raw === 'keduanya' || (raw.includes('mapel') && raw.includes('wali'))) {
+        return ['guru_mapel', 'wali_kelas'];
+      }
+      if (raw.includes('wali')) return ['wali_kelas'];
+      return ['guru_mapel'];
+    }
+    function hasGuruRole(guruOrRole, targetRole) {
+      const rStr = typeof guruOrRole === 'object' ? guruOrRole?.role : guruOrRole;
+      return parseGuruRoles(rStr).includes(targetRole);
+    }
+    function formatGuruRoleString(isMapel, isWali) {
+      // Maksimal 10 karakter agar aman untuk kolom VARCHAR(20) di database
+      if (isMapel && isWali) return 'mapel_wali';
+      if (isWali) return 'wali_kelas';
+      return 'guru_mapel';
     }
 
     function getSekolah() {
@@ -614,6 +637,18 @@
           return true;
         }
         const { error } = await supabase.from(table).delete().eq('id', id);
+        if (error) throw error;
+        return true;
+      },
+
+      async removeMany(table, ids) {
+        if (!ids || !ids.length) return true;
+        const strIds = ids.map(String);
+        if (IS_PREVIEW) {
+          previewStore[table] = previewStore[table].filter(x => !strIds.includes(String(x.id)));
+          return true;
+        }
+        const { error } = await supabase.from(table).delete().in('id', ids);
         if (error) throw error;
         return true;
       },
@@ -825,9 +860,9 @@
           if (role === 'admin') {
             state.user = { role: 'admin', id: 'admin-preview', nama: 'Operator SMPN 1 Napano Kusambi', email: identifier };
           } else {
-            const found = previewStore.guru.find(g => g.nip === identifier && g.password === password && g.role === role);
+            const found = previewStore.guru.find(g => g.nip === identifier && g.password === password && hasGuruRole(g.role, role));
             if (!found) throw new Error('NIP/Username atau Password tidak cocok untuk peran tersebut.');
-            state.user = { role: found.role, id: found.id, nama: found.nama_lengkap, nip: found.nip };
+            state.user = { role: role, roles: parseGuruRoles(found.role), id: found.id, nama: found.nama_lengkap, nip: found.nip };
           }
         } else {
           if (role === 'admin') {
@@ -840,11 +875,10 @@
               .select('*')
               .eq('nip', identifier)
               .eq('password', password)
-              .eq('role', role)
               .maybeSingle();
             if (error) throw error;
-            if (!data) throw new Error('NIP/Username atau Password tidak valid untuk peran ini.');
-            state.user = { role: data.role, id: data.id, nama: data.nama_lengkap, nip: data.nip };
+            if (!data || !hasGuruRole(data.role, role)) throw new Error('NIP/Username, Password, atau hak akses peran tidak valid.');
+            state.user = { role: role, roles: parseGuruRoles(data.role), id: data.id, nama: data.nama_lengkap, nip: data.nip };
             sessionStorage.setItem('erapor_guru_session', JSON.stringify(state.user));
           }
         }
@@ -864,8 +898,8 @@
       if (role === 'admin') {
         state.user = { role: 'admin', id: 'admin-preview', nama: 'Operator SMPN 1 Napano Kusambi', email: 'admin@smpn1nk.sch.id' };
       } else {
-        const g = previewStore.guru.find(x => x.role === role);
-        state.user = { role: g.role, id: g.id, nama: g.nama_lengkap, nip: g.nip };
+        const g = previewStore.guru.find(x => hasGuruRole(x.role, role));
+        state.user = { role: role, roles: parseGuruRoles(g.role), id: g.id, nama: g.nama_lengkap, nip: g.nip };
       }
       state.activeMenu = 'dashboard';
       await loadAllData();
@@ -982,10 +1016,16 @@
                 <div class="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 font-bold text-sm flex items-center justify-center shrink-0">
                   ${escapeHtml((state.user.nama || 'U')[0].toUpperCase())}
                 </div>
-                <div class="min-w-0">
+                <div class="min-w-0 flex-1">
                   <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(state.user.nama)}</div>
                   <div class="text-[11px] font-medium text-slate-500">${roleLabel}</div>
                 </div>
+                ${(state.user.roles && state.user.roles.length > 1) ? `
+                  <button type="button" id="btn-switch-role" title="Ganti Peran Aktif (${state.user.role === 'guru_mapel' ? 'ke Wali Kelas' : 'ke Guru Mapel'})"
+                    class="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] font-bold border border-blue-200 shrink-0">
+                    Ganti Peran
+                  </button>
+                ` : ''}
               </div>
               <button id="btn-logout-desktop" class="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 transition-all">
                 <i data-lucide="log-out" class="w-4 h-4"></i> Keluar
@@ -1065,6 +1105,14 @@
       const btnLogoutDesk = document.getElementById('btn-logout-desktop');
       const btnLogoutMob = document.getElementById('btn-logout-mobile');
       if (btnLogoutDesk) btnLogoutDesk.onclick = handleLogout;
+      const btnSwitchRole = document.getElementById('btn-switch-role');
+      if (btnSwitchRole) btnSwitchRole.onclick = () => {
+        state.user.role = state.user.role === 'guru_mapel' ? 'wali_kelas' : 'guru_mapel';
+        if (state.user.role !== 'admin') sessionStorage.setItem('erapor_guru_session', JSON.stringify(state.user));
+        state.activeMenu = 'dashboard';
+        showToast(`Beralih ke mode ${state.user.role === 'guru_mapel' ? 'Guru Mapel' : 'Wali Kelas'}.`, 'info');
+        renderApp();
+      };
       if (btnLogoutMob) btnLogoutMob.onclick = handleLogout;
 
       const btnMore = document.getElementById('btn-mobile-more');
@@ -1556,7 +1604,7 @@
             </div>
             ${inputField('Tanggal Pembagian Rapor', 'ta_tgl', item?.tanggal_rapor || '', true, 'date')}
             <div class="flex justify-end gap-2 pt-2">
-              <button type="button" onclick="document.getElementById('modal-root').classList.add('hidden')" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Batal</button>
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Batal</button>
               <button type="submit" class="px-5 py-2 rounded-xl text-sm font-bold bg-blue-700 text-white">Simpan</button>
             </div>
           </form>
@@ -1702,7 +1750,7 @@
     }
 
     function openKelasModal(item = null) {
-      const waliList = state.guru.filter(g => g.role === 'wali_kelas');
+      const waliList = state.guru.filter(g => hasGuruRole(g.role, 'wali_kelas'));
       openModal(`
         <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
           <h3 class="text-lg font-bold text-slate-900 mb-4">${item ? 'Edit' : 'Tambah'} Kelas</h3>
@@ -1722,7 +1770,7 @@
               </select>
             </div>
             <div class="flex justify-end gap-2 pt-2">
-              <button type="button" onclick="document.getElementById('modal-root').classList.add('hidden')" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Batal</button>
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Batal</button>
               <button type="submit" class="px-5 py-2 rounded-xl text-sm font-bold bg-blue-700 text-white">Simpan</button>
             </div>
           </form>
@@ -1754,7 +1802,7 @@
             ${inputField('Nama Mata Pelajaran', 'm_nama', item?.nama_mapel || '', true)}
             ${inputField('Urutan di Rapor', 'm_urutan', item?.urutan ?? (state.mapel.length + 1), true, 'number')}
             <div class="flex justify-end gap-2 pt-2">
-              <button type="button" onclick="document.getElementById('modal-root').classList.add('hidden')" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Batal</button>
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Batal</button>
               <button type="submit" class="px-5 py-2 rounded-xl text-sm font-bold bg-blue-700 text-white">Simpan</button>
             </div>
           </form>
@@ -1777,7 +1825,7 @@
     }
 
     function openPenugasanModal() {
-      const guruMapelList = state.guru.filter(g => g.role === 'guru_mapel');
+      const guruMapelList = state.guru.filter(g => hasGuruRole(g.role, 'guru_mapel'));
       openModal(`
         <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
           <h3 class="text-lg font-bold text-slate-900 mb-4">Tambah Penugasan Guru Mapel</h3>
@@ -1804,7 +1852,7 @@
               </select>
             </div>
             <div class="flex justify-end gap-2 pt-2">
-              <button type="button" onclick="document.getElementById('modal-root').classList.add('hidden')" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Batal</button>
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Batal</button>
               <button type="submit" class="px-5 py-2 rounded-xl text-sm font-bold bg-blue-700 text-white">Simpan</button>
             </div>
           </form>
@@ -1830,9 +1878,13 @@
     }
 
     // =========================================================================
-    // A.5 DATA GURU (CRUD + EXCEL TEMPLATE & IMPORT)
+    // A.5 DATA GURU (CRUD + BULK DELETE + EXCEL TEMPLATE & IMPORT)
     // =========================================================================
     function renderDataGuru(container) {
+      const validIds = new Set(state.guru.map(g => String(g.id)));
+      state.selectedGuruIds = state.selectedGuruIds.filter(id => validIds.has(String(id)));
+      const allSelected = state.guru.length > 0 && state.selectedGuruIds.length === state.guru.length;
+
       container.innerHTML = `
         <div class="glass-panel rounded-2xl p-5">
           <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
@@ -1841,6 +1893,11 @@
               <p class="text-xs text-slate-500">Akun login tabel untuk Guru Mata Pelajaran dan Wali Kelas.</p>
             </div>
             <div class="flex flex-wrap gap-2">
+              ${state.selectedGuruIds.length > 0 ? `
+                <button id="btn-bulk-del-guru" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm">
+                  <i data-lucide="trash-2" class="w-4 h-4"></i> Hapus Terpilih (${state.selectedGuruIds.length})
+                </button>
+              ` : ''}
               <button id="btn-tpl-guru" class="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-bold border border-emerald-200 flex items-center gap-1.5">
                 <i data-lucide="download" class="w-4 h-4"></i> Template Excel
               </button>
@@ -1858,27 +1915,46 @@
             <div class="overflow-x-auto">
               <table class="w-full text-sm text-left">
                 <thead><tr class="border-b border-slate-200 text-xs text-slate-500 uppercase">
+                  <th class="py-2.5 px-3 w-10">
+                    <input type="checkbox" id="chk-all-guru" ${allSelected ? 'checked' : ''} class="w-4 h-4 accent-blue-700 rounded cursor-pointer" title="Pilih Semua" />
+                  </th>
                   <th class="py-2.5 px-3">NIP / Username</th>
                   <th class="py-2.5 px-3">Nama Lengkap</th>
                   <th class="py-2.5 px-3">Peran</th>
                   <th class="py-2.5 px-3 text-right">Aksi</th>
                 </tr></thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${state.guru.map(g => `
-                    <tr class="hover:bg-blue-50/40">
+                  ${state.guru.map(g => {
+                    const isChecked = state.selectedGuruIds.includes(String(g.id));
+                    return `
+                    <tr class="hover:bg-blue-50/40 ${isChecked ? 'bg-rose-50/40' : ''}">
+                      <td class="py-3 px-3">
+                        <input type="checkbox" data-chk-guru="${g.id}" ${isChecked ? 'checked' : ''} class="chk-guru w-4 h-4 accent-blue-700 rounded cursor-pointer" />
+                      </td>
                       <td class="py-3 px-3 font-mono text-xs">${escapeHtml(g.nip)}</td>
                       <td class="py-3 px-3 font-semibold text-slate-800">${escapeHtml(g.nama_lengkap)}</td>
                       <td class="py-3 px-3">
-                        <span class="px-2.5 py-1 rounded-full text-xs font-bold ${g.role === 'wali_kelas' ? 'bg-indigo-50 text-indigo-700' : 'bg-blue-50 text-blue-700'}">
-                          ${g.role === 'wali_kelas' ? 'Wali Kelas' : 'Guru Mapel'}
-                        </span>
+                        <div class="flex flex-wrap items-center gap-2">
+                          <button type="button" data-toggle-guru="${g.id}" data-target-role="guru_mapel"
+                            title="Klik untuk aktifkan/nonaktifkan jabatan Guru Mapel"
+                            class="btn-toggle-role inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border transition-all ${hasGuruRole(g.role, 'guru_mapel') ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100' : 'bg-slate-100 text-slate-400 border-slate-200 hover:bg-slate-200'}">
+                            <span class="w-2 h-2 rounded-full ${hasGuruRole(g.role, 'guru_mapel') ? 'bg-blue-600' : 'bg-slate-300'}"></span>
+                            Guru Mapel
+                          </button>
+                          <button type="button" data-toggle-guru="${g.id}" data-target-role="wali_kelas"
+                            title="Klik untuk aktifkan/nonaktifkan jabatan Wali Kelas"
+                            class="btn-toggle-role inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border transition-all ${hasGuruRole(g.role, 'wali_kelas') ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100' : 'bg-slate-100 text-slate-400 border-slate-200 hover:bg-slate-200'}">
+                            <span class="w-2 h-2 rounded-full ${hasGuruRole(g.role, 'wali_kelas') ? 'bg-indigo-600' : 'bg-slate-300'}"></span>
+                            Wali Kelas
+                          </button>
+                        </div>
                       </td>
                       <td class="py-3 px-3 text-right space-x-1">
                         <button data-edit-g="${g.id}" class="btn-edit-g p-1.5 rounded-lg text-blue-600 hover:bg-blue-50"><i data-lucide="pencil" class="w-4 h-4"></i></button>
                         <button data-del-g="${g.id}" class="btn-del-g p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
                       </td>
                     </tr>
-                  `).join('')}
+                  `;}).join('')}
                 </tbody>
               </table>
             </div>
@@ -1886,7 +1962,63 @@
         </div>
       `;
 
+      const chkAllGuru = document.getElementById('chk-all-guru');
+      if (chkAllGuru) chkAllGuru.onchange = (e) => {
+        state.selectedGuruIds = e.target.checked ? state.guru.map(g => String(g.id)) : [];
+        renderDataGuru(container);
+        refreshIcons();
+      };
+      document.querySelectorAll('.chk-guru').forEach(chk => chk.onchange = (e) => {
+        const id = String(chk.dataset.chkGuru);
+        if (e.target.checked) {
+          if (!state.selectedGuruIds.includes(id)) state.selectedGuruIds.push(id);
+        } else {
+          state.selectedGuruIds = state.selectedGuruIds.filter(x => x !== id);
+        }
+        renderDataGuru(container);
+        refreshIcons();
+      });
+      const btnBulkDelGuru = document.getElementById('btn-bulk-del-guru');
+      if (btnBulkDelGuru) btnBulkDelGuru.onclick = () => {
+        const count = state.selectedGuruIds.length;
+        confirmDialog('Hapus Massal Data Guru', `Yakin ingin menghapus ${count} data guru yang dipilih secara permanen?`, async () => {
+          setLoading(true, `Menghapus ${count} data guru...`);
+          try {
+            const targetIds = state.guru.filter(g => state.selectedGuruIds.includes(String(g.id))).map(g => g.id);
+            await db.removeMany('guru', targetIds);
+            state.selectedGuruIds = [];
+            await loadAllData();
+            showToast(`${count} data guru berhasil dihapus.`, 'success');
+            renderApp();
+          } catch (e) { showToast('Gagal menghapus: ' + e.message, 'error'); } finally { setLoading(false); }
+        });
+      };
       document.getElementById('btn-add-guru').onclick = () => openGuruModal();
+      document.querySelectorAll('.btn-toggle-role').forEach(b => b.onclick = async () => {
+        const g = state.guru.find(x => String(x.id) === b.dataset.toggleGuru);
+        if (!g) return;
+        const target = b.dataset.targetRole;
+        let isMapel = hasGuruRole(g.role, 'guru_mapel');
+        let isWali = hasGuruRole(g.role, 'wali_kelas');
+        if (target === 'guru_mapel') isMapel = !isMapel;
+        if (target === 'wali_kelas') isWali = !isWali;
+        if (!isMapel && !isWali) {
+          showToast('Minimal satu jabatan (Guru Mapel atau Wali Kelas) harus tetap aktif!', 'warning');
+          return;
+        }
+        const nextRole = formatGuruRoleString(isMapel, isWali);
+        setLoading(true, 'Memperbarui jabatan guru...');
+        try {
+          await db.update('guru', g.id, { role: nextRole });
+          await loadAllData();
+          showToast(`Jabatan ${g.nama_lengkap} diperbarui.`, 'success');
+          renderApp();
+        } catch (err) {
+          showToast('Gagal mengubah jabatan: ' + err.message, 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
       document.querySelectorAll('.btn-edit-g').forEach(b => b.onclick = () => openGuruModal(state.guru.find(x => String(x.id) === b.dataset.editG)));
       document.querySelectorAll('.btn-del-g').forEach(b => b.onclick = () => confirmDialog('Hapus Guru', 'Yakin hapus akun guru ini?', async () => {
         setLoading(true);
@@ -1897,7 +2029,7 @@
       document.getElementById('btn-tpl-guru').onclick = () => {
         const ws = XLSX.utils.json_to_sheet([
           { nip: '198801012015031001', nama_lengkap: 'Contoh Guru Mapel, S.Pd.', password: '123', role: 'guru_mapel' },
-          { nip: '199002022016032002', nama_lengkap: 'Contoh Wali Kelas, S.Pd.', password: '123', role: 'wali_kelas' },
+          { nip: '199002022016032002', nama_lengkap: 'Contoh Guru & Wali Kelas, S.Pd.', password: '123', role: 'guru_mapel,wali_kelas' },
         ]);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'DataGuru');
@@ -1919,7 +2051,12 @@
               nip: String(r.nip).trim(),
               nama_lengkap: String(r.nama_lengkap).trim(),
               password: String(r.password || '123456'),
-              role: String(r.role || '').trim() === 'wali_kelas' ? 'wali_kelas' : 'guru_mapel',
+              role: (() => {
+                const raw = String(r.role || '').toLowerCase();
+                if (raw.includes('keduanya') || raw.includes('mapel_wali') || (raw.includes('mapel') && raw.includes('wali'))) return 'mapel_wali';
+                if (raw.includes('wali')) return 'wali_kelas';
+                return 'guru_mapel';
+              })(),
             };
             if (IS_PREVIEW) {
               await db.insert('guru', gPayload);
@@ -1945,14 +2082,20 @@
             ${inputField('Nama Lengkap & Gelar', 'g_nama', item?.nama_lengkap || '', true)}
             ${inputField('Password Login', 'g_pass', item?.password || '', true)}
             <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Peran</label>
-              <select id="g_role" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm">
-                <option value="guru_mapel" ${item?.role === 'guru_mapel' ? 'selected' : ''}>Guru Mata Pelajaran</option>
-                <option value="wali_kelas" ${item?.role === 'wali_kelas' ? 'selected' : ''}>Wali Kelas</option>
-              </select>
+              <label class="block text-xs font-semibold text-slate-600 mb-2">Jabatan / Peran Aktif (Bisa pilih keduanya)</label>
+              <div class="grid grid-cols-2 gap-2.5">
+                <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer hover:border-blue-400">
+                  <input id="g_role_mapel" type="checkbox" class="w-4 h-4 accent-blue-700 rounded" ${!item || hasGuruRole(item.role, 'guru_mapel') ? 'checked' : ''} />
+                  <span class="text-xs font-bold text-slate-700">Guru Mapel</span>
+                </label>
+                <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer hover:border-indigo-400">
+                  <input id="g_role_wali" type="checkbox" class="w-4 h-4 accent-indigo-600 rounded" ${item && hasGuruRole(item.role, 'wali_kelas') ? 'checked' : ''} />
+                  <span class="text-xs font-bold text-slate-700">Wali Kelas</span>
+                </label>
+              </div>
             </div>
             <div class="flex justify-end gap-2 pt-2">
-              <button type="button" onclick="document.getElementById('modal-root').classList.add('hidden')" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Batal</button>
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Batal</button>
               <button type="submit" class="px-5 py-2 rounded-xl text-sm font-bold bg-blue-700 text-white">Simpan</button>
             </div>
           </form>
@@ -1960,11 +2103,17 @@
       `);
       document.getElementById('form-guru').onsubmit = async (e) => {
         e.preventDefault();
+        const isMapel = document.getElementById('g_role_mapel').checked;
+        const isWali = document.getElementById('g_role_wali').checked;
+        if (!isMapel && !isWali) {
+          showToast('Pilih minimal satu jabatan (Guru Mapel atau Wali Kelas)!', 'warning');
+          return;
+        }
         const payload = {
           nip: document.getElementById('g_nip').value.trim(),
           nama_lengkap: document.getElementById('g_nama').value.trim(),
           password: document.getElementById('g_pass').value.trim(),
-          role: document.getElementById('g_role').value,
+          role: formatGuruRoleString(isMapel, isWali),
         };
         setLoading(true);
         try {
@@ -1976,15 +2125,20 @@
     }
 
     // =========================================================================
-    // A.6 DATA & BIODATA SISWA (MODAL 3-TAB + EXCEL)
+    // A.6 DATA & BIODATA SISWA (MODAL 3-TAB + BULK DELETE + EXCEL)
     // =========================================================================
     function renderDataSiswa(container) {
+      const validIds = new Set(state.siswa.map(s => String(s.id)));
+      state.selectedSiswaIds = state.selectedSiswaIds.filter(id => validIds.has(String(id)));
+
       const filtered = state.siswa.filter(s => {
         const matchKls = !state.filterSiswaKelas || String(s.kelas_id) === String(state.filterSiswaKelas);
         const q = (state.filterSiswaQuery || '').toLowerCase();
         const matchQ = !q || (s.nama_lengkap || '').toLowerCase().includes(q) || (s.nisn || '').toLowerCase().includes(q);
         return matchKls && matchQ;
       });
+
+      const allFilteredSelected = filtered.length > 0 && filtered.every(s => state.selectedSiswaIds.includes(String(s.id)));
 
       container.innerHTML = `
         <div class="glass-panel rounded-2xl p-5">
@@ -1994,6 +2148,11 @@
               <p class="text-xs text-slate-500">Biodata lengkap untuk halaman Cover, Identitas Siswa, dan Rapor.</p>
             </div>
             <div class="flex flex-wrap gap-2">
+              ${state.selectedSiswaIds.length > 0 ? `
+                <button id="btn-bulk-del-siswa" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm">
+                  <i data-lucide="trash-2" class="w-4 h-4"></i> Hapus Terpilih (${state.selectedSiswaIds.length})
+                </button>
+              ` : ''}
               <button id="btn-tpl-siswa" class="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-bold border border-emerald-200 flex items-center gap-1.5">
                 <i data-lucide="download" class="w-4 h-4"></i> Template Excel
               </button>
@@ -2021,6 +2180,9 @@
             <div class="overflow-x-auto">
               <table class="w-full text-sm text-left">
                 <thead><tr class="border-b border-slate-200 text-xs text-slate-500 uppercase">
+                  <th class="py-2.5 px-3 w-10">
+                    <input type="checkbox" id="chk-all-siswa" ${allFilteredSelected ? 'checked' : ''} class="w-4 h-4 accent-blue-700 rounded cursor-pointer" title="Pilih Semua yang Ditampilkan" />
+                  </th>
                   <th class="py-2.5 px-3">NIS / NISN</th>
                   <th class="py-2.5 px-3">Nama Peserta Didik</th>
                   <th class="py-2.5 px-3">L/P</th>
@@ -2030,7 +2192,11 @@
                 <tbody class="divide-y divide-slate-100">
                   ${filtered.map(s => {
                     const k = state.kelas.find(x => String(x.id) === String(s.kelas_id));
-                    return `<tr class="hover:bg-blue-50/40">
+                    const isChecked = state.selectedSiswaIds.includes(String(s.id));
+                    return `<tr class="hover:bg-blue-50/40 ${isChecked ? 'bg-rose-50/40' : ''}">
+                      <td class="py-3 px-3">
+                        <input type="checkbox" data-chk-siswa="${s.id}" ${isChecked ? 'checked' : ''} class="chk-siswa w-4 h-4 accent-blue-700 rounded cursor-pointer" />
+                      </td>
                       <td class="py-3 px-3 font-mono text-xs">${escapeHtml(s.nis)} / ${escapeHtml(s.nisn)}</td>
                       <td class="py-3 px-3 font-semibold text-slate-800">${escapeHtml(s.nama_lengkap)}</td>
                       <td class="py-3 px-3">${escapeHtml(s.jenis_kelamin)}</td>
@@ -2050,6 +2216,42 @@
 
       document.getElementById('flt-siswa-kelas').onchange = (e) => { state.filterSiswaKelas = e.target.value; renderDataSiswa(container); refreshIcons(); };
       document.getElementById('flt-siswa-q').oninput = (e) => { state.filterSiswaQuery = e.target.value; renderDataSiswa(container); refreshIcons(); };
+      const chkAllSiswa = document.getElementById('chk-all-siswa');
+      if (chkAllSiswa) chkAllSiswa.onchange = (e) => {
+        const filteredIds = filtered.map(s => String(s.id));
+        if (e.target.checked) {
+          state.selectedSiswaIds = Array.from(new Set([...state.selectedSiswaIds, ...filteredIds]));
+        } else {
+          state.selectedSiswaIds = state.selectedSiswaIds.filter(id => !filteredIds.includes(id));
+        }
+        renderDataSiswa(container);
+        refreshIcons();
+      };
+      document.querySelectorAll('.chk-siswa').forEach(chk => chk.onchange = (e) => {
+        const id = String(chk.dataset.chkSiswa);
+        if (e.target.checked) {
+          if (!state.selectedSiswaIds.includes(id)) state.selectedSiswaIds.push(id);
+        } else {
+          state.selectedSiswaIds = state.selectedSiswaIds.filter(x => x !== id);
+        }
+        renderDataSiswa(container);
+        refreshIcons();
+      });
+      const btnBulkDelSiswa = document.getElementById('btn-bulk-del-siswa');
+      if (btnBulkDelSiswa) btnBulkDelSiswa.onclick = () => {
+        const count = state.selectedSiswaIds.length;
+        confirmDialog('Hapus Massal Data Siswa', `Yakin ingin menghapus ${count} data siswa yang dipilih secara permanen?`, async () => {
+          setLoading(true, `Menghapus ${count} data siswa...`);
+          try {
+            const targetIds = state.siswa.filter(s => state.selectedSiswaIds.includes(String(s.id))).map(s => s.id);
+            await db.removeMany('siswa', targetIds);
+            state.selectedSiswaIds = [];
+            await loadAllData();
+            showToast(`${count} data siswa berhasil dihapus.`, 'success');
+            renderApp();
+          } catch (e) { showToast('Gagal menghapus: ' + e.message, 'error'); } finally { setLoading(false); }
+        });
+      };
       document.getElementById('btn-add-siswa').onclick = () => openSiswaModal();
       document.querySelectorAll('.btn-edit-s').forEach(b => b.onclick = () => openSiswaModal(state.siswa.find(x => String(x.id) === b.dataset.editS)));
       document.querySelectorAll('.btn-del-s').forEach(b => b.onclick = () => confirmDialog('Hapus Siswa', 'Yakin ingin menghapus data siswa ini?', async () => {
@@ -2395,7 +2597,7 @@
                 class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">${escapeHtml(item?.deskripsi_tp || '')}</textarea>
             </div>
             <div class="flex justify-end gap-2 pt-2">
-              <button type="button" onclick="document.getElementById('modal-root').classList.add('hidden')" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Batal</button>
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Batal</button>
               <button type="submit" class="px-5 py-2 rounded-xl text-sm font-bold bg-blue-700 text-white">Simpan TP</button>
             </div>
           </form>
@@ -2892,59 +3094,121 @@
     }
 
     // =========================================================================
-    // C.3 WALI KELAS — EKSTRAKURIKULER
+    // C.3 WALI KELAS — EKSTRAKURIKULER (DAFTAR SISWA OTOMATIS + DROPDOWN + IMPOR)
     // =========================================================================
+    const EKSKUL_STANDAR = ['Pramuka', 'Baca Tulis Alquran (BTQ)'];
+
     function renderEkstrakurikuler(container) {
       const activeTA = getActiveTA();
-      const kls = state.kelas.find(k => String(k.id) === String(state.waliKelasId));
+      const myKelasList = state.kelas.filter(k => String(k.wali_kelas_id) === String(state.user.id));
+      if (!state.waliKelasId && myKelasList.length) state.waliKelasId = String(myKelasList[0].id);
+      const kls = myKelasList.find(k => String(k.id) === String(state.waliKelasId)) || state.kelas.find(k => String(k.id) === String(state.waliKelasId));
       const siswaKls = kls ? state.siswa.filter(s => String(s.kelas_id) === String(kls.id)) : [];
-      if (!state.ekskulSiswaId && siswaKls.length) state.ekskulSiswaId = String(siswaKls[0].id);
-
-      const listEkskul = activeTA ? state.ekstrakurikuler.filter(e =>
-        String(e.tahun_ajaran_id) === String(activeTA.id) &&
-        String(e.siswa_id) === String(state.ekskulSiswaId)
-      ) : [];
 
       container.innerHTML = `
         <div class="glass-panel rounded-2xl p-5">
           <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
-            <div class="flex-1 min-w-[220px]">
-              <label class="block text-xs font-semibold text-slate-500 mb-1">Pilih Siswa Perwalian</label>
-              <select id="ekskul-sel-siswa" class="w-full max-w-md px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold">
-                ${siswaKls.map(s => `<option value="${s.id}" ${String(state.ekskulSiswaId) === String(s.id) ? 'selected' : ''}>${escapeHtml(s.nama_lengkap)} (${escapeHtml(s.nisn)})</option>`).join('')}
-              </select>
+            <div>
+              <div class="flex items-center gap-2.5 flex-wrap">
+                <h2 class="text-base font-bold text-slate-900">Ekstrakurikuler Siswa Perwalian</h2>
+                ${myKelasList.length > 1 ? `
+                  <select id="ekskul-sel-kls" class="px-3 py-1 rounded-xl border border-slate-200 bg-white text-xs font-bold text-blue-700">
+                    ${myKelasList.map(k => `<option value="${k.id}" ${String(state.waliKelasId) === String(k.id) ? 'selected' : ''}>Kelas ${escapeHtml(k.nama_kelas)}</option>`).join('')}
+                  </select>
+                ` : `<span class="px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-700 text-xs font-bold">Kelas ${escapeHtml(kls?.nama_kelas || '-')}</span>`}
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5">Daftar seluruh siswa perwalian muncul otomatis. Pilih Pramuka, Baca Tulis Alquran (BTQ), atau tambah manual.</p>
             </div>
-            <button id="btn-add-ekskul" class="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold flex items-center gap-1.5">
-              <i data-lucide="plus" class="w-4 h-4"></i> Tambah Ekstrakurikuler
-            </button>
+            <div class="flex flex-wrap gap-2">
+              <button id="btn-tpl-ekskul-word" class="px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold border border-indigo-200 flex items-center gap-1.5">
+                <i data-lucide="file-text" class="w-4 h-4"></i> Template Word
+              </button>
+              <button id="btn-imp-ekskul" class="px-3.5 py-2 rounded-xl bg-amber-50 text-amber-700 hover:bg-amber-100 text-xs font-bold border border-amber-200 flex items-center gap-1.5">
+                <i data-lucide="upload" class="w-4 h-4"></i> Impor Ekstrakurikuler
+              </button>
+              <button id="btn-add-ekskul" class="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm">
+                <i data-lucide="plus" class="w-4 h-4"></i> Tambah Ekstrakurikuler
+              </button>
+            </div>
           </div>
 
-          ${listEkskul.length === 0 ? emptyState('Belum ada kegiatan ekstrakurikuler untuk siswa ini.') : `
-            <div class="space-y-3">
-              ${listEkskul.map(ex => `
-                <div class="p-4 rounded-xl bg-white border border-slate-200 flex items-start justify-between gap-3">
-                  <div>
-                    <div class="flex items-center gap-2 mb-1">
-                      <span class="font-bold text-slate-900 text-sm">${escapeHtml(ex.nama_ekskul)}</span>
-                      <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700">${escapeHtml(ex.predikat)}</span>
-                    </div>
-                    <p class="text-xs text-slate-600">${escapeHtml(ex.keterangan)}</p>
-                  </div>
-                  <div class="flex gap-1 shrink-0">
-                    <button data-edit-ex="${ex.id}" class="btn-edit-ex p-1.5 rounded-lg text-blue-600 hover:bg-blue-50"><i data-lucide="pencil" class="w-4 h-4"></i></button>
-                    <button data-del-ex="${ex.id}" class="btn-del-ex p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
-                  </div>
-                </div>
-              `).join('')}
+          ${siswaKls.length === 0 ? emptyState('Belum ada siswa pada kelas perwalian ini.') : `
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-slate-200 text-xs text-slate-500 uppercase bg-slate-50/80">
+                    <th class="py-2.5 px-3 w-10 text-center">No</th>
+                    <th class="py-2.5 px-3 min-w-[190px]">Nama Siswa (Otomatis)</th>
+                    <th class="py-2.5 px-3 min-w-[200px]">Jenis Ekstrakurikuler</th>
+                    <th class="py-2.5 px-3 w-36">Predikat</th>
+                    <th class="py-2.5 px-3 min-w-[240px]">Deskripsi Capaian</th>
+                    <th class="py-2.5 px-3 text-right w-28">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${siswaKls.map((sw, idx) => {
+                    const exList = activeTA ? state.ekstrakurikuler.filter(e =>
+                      String(e.tahun_ajaran_id) === String(activeTA.id) &&
+                      String(e.siswa_id) === String(sw.id)
+                    ) : [];
+                    if (exList.length === 0) {
+                      return `
+                        <tr class="hover:bg-blue-50/30">
+                          <td class="py-3 px-3 text-center text-xs text-slate-500 tabular-nums">${idx + 1}</td>
+                          <td class="py-3 px-3">
+                            <div class="font-bold text-slate-800 text-xs">${escapeHtml(sw.nama_lengkap)}</div>
+                            <div class="text-[11px] font-mono text-slate-400">${escapeHtml(sw.nisn || '-')}</div>
+                          </td>
+                          <td colspan="3" class="py-3 px-3 text-xs text-slate-400 italic">Belum ada data ekstrakurikuler</td>
+                          <td class="py-3 px-3 text-right">
+                            <button data-add-ex-siswa="${sw.id}" class="btn-add-ex-siswa inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold">
+                              <i data-lucide="plus" class="w-3.5 h-3.5"></i> Isi
+                            </button>
+                          </td>
+                        </tr>
+                      `;
+                    }
+                    return exList.map((ex, eIdx) => `
+                      <tr class="hover:bg-blue-50/30">
+                        ${eIdx === 0 ? `
+                          <td rowspan="${exList.length}" class="py-3 px-3 text-center text-xs text-slate-500 tabular-nums align-top">${idx + 1}</td>
+                          <td rowspan="${exList.length}" class="py-3 px-3 align-top">
+                            <div class="font-bold text-slate-800 text-xs">${escapeHtml(sw.nama_lengkap)}</div>
+                            <div class="text-[11px] font-mono text-slate-400">${escapeHtml(sw.nisn || '-')}</div>
+                          </td>
+                        ` : ''}
+                        <td class="py-2.5 px-3 font-semibold text-slate-800 text-xs">${escapeHtml(ex.nama_ekskul)}</td>
+                        <td class="py-2.5 px-3">
+                          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">${escapeHtml(ex.predikat)}</span>
+                        </td>
+                        <td class="py-2.5 px-3 text-xs text-slate-600">${escapeHtml(ex.keterangan || '-')}</td>
+                        <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+                          <button data-add-ex-siswa="${sw.id}" title="Tambah kegiatan lagi untuk siswa ini" class="btn-add-ex-siswa p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50"><i data-lucide="plus" class="w-4 h-4"></i></button>
+                          <button data-edit-ex="${ex.id}" title="Edit" class="btn-edit-ex p-1.5 rounded-lg text-blue-600 hover:bg-blue-50"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+                          <button data-del-ex="${ex.id}" title="Hapus" class="btn-del-ex p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                        </td>
+                      </tr>
+                    `).join('');
+                  }).join('')}
+                </tbody>
+              </table>
             </div>
           `}
         </div>
       `;
 
-      const sel = document.getElementById('ekskul-sel-siswa');
-      if (sel) sel.onchange = (e) => { state.ekskulSiswaId = e.target.value; renderEkstrakurikuler(container); refreshIcons(); };
-      document.getElementById('btn-add-ekskul').onclick = () => openEkskulModal();
-      document.querySelectorAll('.btn-edit-ex').forEach(b => b.onclick = () => openEkskulModal(state.ekstrakurikuler.find(x => String(x.id) === b.dataset.editEx)));
+      const selKls = document.getElementById('ekskul-sel-kls');
+      if (selKls) selKls.onchange = (e) => { state.waliKelasId = e.target.value; renderEkstrakurikuler(container); refreshIcons(); };
+
+      document.getElementById('btn-tpl-ekskul-word').onclick = () => downloadTemplateEkskulWord(kls, siswaKls, activeTA);
+      document.getElementById('btn-imp-ekskul').onclick = () => openImportEkskulModal(kls, siswaKls, activeTA);
+      document.getElementById('btn-add-ekskul').onclick = () => openEkskulModal(null, siswaKls[0]?.id || null);
+
+      document.querySelectorAll('.btn-add-ex-siswa').forEach(b => b.onclick = () => openEkskulModal(null, b.dataset.addExSiswa));
+      document.querySelectorAll('.btn-edit-ex').forEach(b => b.onclick = () => {
+        const item = state.ekstrakurikuler.find(x => String(x.id) === b.dataset.editEx);
+        openEkskulModal(item, item?.siswa_id);
+      });
       document.querySelectorAll('.btn-del-ex').forEach(b => b.onclick = () => confirmDialog('Hapus Ekstrakurikuler', 'Yakin hapus kegiatan ini?', async () => {
         setLoading(true);
         try { await db.remove('ekstrakurikuler', b.dataset.delEx); await loadAllData(); showToast('Ekstrakurikuler dihapus.'); renderApp(); }
@@ -2952,13 +3216,217 @@
       }));
     }
 
-    function openEkskulModal(item = null) {
+    function downloadTemplateEkskulWord(kls, siswaKls, activeTA) {
+      const sekolah = getSekolah();
+      const rowsHtml = (siswaKls.length ? siswaKls : [{ nisn: '0123456789', nama_lengkap: 'Contoh Nama Siswa' }]).map((sw, i) => `
+        <tr>
+          <td style="text-align:center;">${i + 1}</td>
+          <td style="text-align:center;">${escapeHtml(sw.nisn || '')}</td>
+          <td>${escapeHtml(sw.nama_lengkap)}</td>
+          <td>Pramuka</td>
+          <td style="text-align:center;">Sangat Baik</td>
+          <td>Aktif dalam latihan kepramukaan dan disiplin mengikuti kegiatan.</td>
+        </tr>
+      `).join('');
+
+      const wordHtml = `
+        <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+        <head><meta charset="utf-8"><title>Template Impor Ekstrakurikuler</title>
+        <style>
+          body { font-family: Calibri, Arial, sans-serif; font-size: 11pt; }
+          h2 { margin-bottom: 4px; color: #1E3A8A; }
+          p { margin-top: 0; color: #475569; font-size: 10pt; }
+          table { border-collapse: collapse; width: 100%; margin-top: 12px; }
+          th, td { border: 1px solid #334155; padding: 6px 8px; font-size: 10pt; }
+          th { background-color: #1E3A8A; color: #FFFFFF; font-weight: bold; }
+        </style>
+        </head>
+        <body>
+          <h2>TEMPLATE IMPOR DATA EKSTRAKURIKULER SISWA</h2>
+          <p>${escapeHtml(sekolah.nama_sekolah)} • Kelas ${escapeHtml(kls?.nama_kelas || '-')} • Tahun Ajaran ${escapeHtml(activeTA?.tahun || '-')} (Semester ${activeTA?.semester || '-'})</p>
+          <p><b>Petunjuk:</b> Kolom NISN dan Nama Siswa sudah terisi otomatis. Silakan isi kolom <i>Jenis Ekstrakurikuler</i> (contoh: <b>Pramuka</b>, <b>Baca Tulis Alquran (BTQ)</b>, atau kegiatan lainnya), <i>Predikat</i> (<b>Sangat Baik</b> / <b>Baik</b> / <b>Cukup</b>), dan <i>Deskripsi Capaian</i>. Anda juga dapat menambahkan baris baru jika 1 siswa mengikuti lebih dari 1 ekstrakurikuler.</p>
+          <table>
+            <thead>
+              <tr>
+                <th>No</th>
+                <th>NISN</th>
+                <th>Nama Siswa</th>
+                <th>Jenis Ekstrakurikuler</th>
+                <th>Predikat</th>
+                <th>Deskripsi Capaian</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+            </tbody>
+          </table>
+        </body>
+        </html>
+      `;
+      const blob = new Blob(['\ufeff', wordHtml], { type: 'application/msword' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Template_Ekstrakurikuler_Kelas_${kls?.nama_kelas || 'Perwalian'}.doc`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Template Word (.doc) dengan nama siswa otomatis berhasil diunduh.', 'success');
+    }
+
+    function openImportEkskulModal(kls, siswaKls, activeTA) {
+      openModal(`
+        <div class="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-lg font-bold text-slate-900">Impor Data Ekstrakurikuler</h3>
+            <button type="button" id="btn-close-imp-ekskul" class="p-1.5 rounded-lg bg-slate-100 text-slate-600"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <p class="text-xs text-slate-600 mb-4">Unduh template yang sudah otomatis memuat daftar seluruh siswa <b>Kelas ${escapeHtml(kls?.nama_kelas || '-')}</b>, lengkapi kegiatannya, lalu unggah kembali ke sini.</p>
+
+          <div class="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 mb-4">
+            <div class="text-xs font-bold text-blue-900 mb-2">1. Unduh Template Otomatis (Berisi ${siswaKls.length} Siswa)</div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" id="mdl-dl-word" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5">
+                <i data-lucide="file-text" class="w-4 h-4"></i> Unduh Template Word (.doc)
+              </button>
+              <button type="button" id="mdl-dl-excel" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5">
+                <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Unduh Template Excel (.xlsx)
+              </button>
+            </div>
+          </div>
+
+          <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 mb-5">
+            <div class="text-xs font-bold text-slate-800 mb-1.5">2. Unggah File Hasil Isian (.doc, .html, .xlsx, .xls)</div>
+            <input type="file" id="inp-file-ekskul" accept=".doc,.html,.htm,.xlsx,.xls" class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-blue-700 file:text-white hover:file:bg-blue-800" />
+          </div>
+
+          <div class="flex justify-end gap-2">
+            <button type="button" id="btn-tutup-imp-ekskul" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Tutup</button>
+            <button type="button" id="btn-proses-imp-ekskul" class="px-5 py-2 rounded-xl text-sm font-bold bg-blue-700 hover:bg-blue-800 text-white">Impor Sekarang</button>
+          </div>
+        </div>
+      `);
+
+      document.getElementById('btn-close-imp-ekskul').onclick = closeModal;
+      document.getElementById('btn-tutup-imp-ekskul').onclick = closeModal;
+      document.getElementById('mdl-dl-word').onclick = () => downloadTemplateEkskulWord(kls, siswaKls, activeTA);
+      document.getElementById('mdl-dl-excel').onclick = () => {
+        const rows = (siswaKls.length ? siswaKls : [{ nisn: '0123456789', nama_lengkap: 'Contoh Nama Siswa' }]).map((sw, i) => ({
+          No: i + 1,
+          NISN: sw.nisn || '',
+          'Nama Siswa': sw.nama_lengkap,
+          'Jenis Ekstrakurikuler': 'Pramuka',
+          Predikat: 'Sangat Baik',
+          'Deskripsi Capaian': 'Aktif dalam latihan kepramukaan dan disiplin mengikuti kegiatan.'
+        }));
+        const ws = XLSX.utils.json_to_sheet(rows);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Ekstrakurikuler');
+        XLSX.writeFile(wb, `Template_Ekstrakurikuler_Kelas_${kls?.nama_kelas || 'Perwalian'}.xlsx`);
+      };
+
+      document.getElementById('btn-proses-imp-ekskul').onclick = async () => {
+        const file = document.getElementById('inp-file-ekskul').files[0];
+        if (!file) { showToast('Pilih file template yang akan diimpor terlebih dahulu.', 'warning'); return; }
+        if (!activeTA) { showToast('Tahun ajaran aktif belum diatur.', 'warning'); return; }
+
+        setLoading(true, 'Memproses impor data ekstrakurikuler...');
+        try {
+          let parsedRows = [];
+          const ext = file.name.split('.').pop().toLowerCase();
+
+          if (ext === 'doc' || ext === 'html' || ext === 'htm') {
+            const text = await file.text();
+            const docParser = new DOMParser().parseFromString(text, 'text/html');
+            const trs = Array.from(docParser.querySelectorAll('table tr'));
+            if (trs.length > 1) {
+              const headers = Array.from(trs[0].querySelectorAll('th,td')).map(el => el.textContent.trim().toLowerCase());
+              for (let i = 1; i < trs.length; i++) {
+                const cells = Array.from(trs[i].querySelectorAll('td')).map(el => el.textContent.trim());
+                if (!cells.length) continue;
+                const rowObj = {};
+                headers.forEach((h, idx) => { rowObj[h] = cells[idx] || ''; });
+                parsedRows.push(rowObj);
+              }
+            }
+          } else {
+            const buf = await file.arrayBuffer();
+            const wb = XLSX.read(buf);
+            const rawJson = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+            parsedRows = rawJson.map(r => {
+              const norm = {};
+              Object.keys(r).forEach(k => { norm[k.trim().toLowerCase()] = String(r[k] ?? '').trim(); });
+              return norm;
+            });
+          }
+
+          let imported = 0;
+          for (const r of parsedRows) {
+            const nisnVal = (r['nisn'] || r['nisn (otomatis)'] || '').trim();
+            const namaVal = (r['nama siswa'] || r['nama siswa (otomatis)'] || r['nama_lengkap'] || '').trim();
+            const ekskulVal = (r['jenis ekstrakurikuler'] || r['ekstrakurikuler'] || r['nama_ekskul'] || '').trim();
+            const predVal = (r['predikat'] || 'Baik').trim();
+            const descVal = (r['deskripsi capaian'] || r['deskripsi'] || r['keterangan'] || '').trim();
+
+            if (!ekskulVal) continue;
+            const sw = siswaKls.find(s => (nisnVal && String(s.nisn).trim() === nisnVal) || (namaVal && s.nama_lengkap.toLowerCase() === namaVal.toLowerCase()));
+            if (!sw) continue;
+
+            const validPred = ['Sangat Baik', 'Baik', 'Cukup'].find(p => p.toLowerCase() === predVal.toLowerCase()) || 'Baik';
+            await db.insert('ekstrakurikuler', {
+              tahun_ajaran_id: activeTA.id,
+              siswa_id: IS_PREVIEW ? Number(sw.id) : sw.id,
+              nama_ekskul: ekskulVal,
+              predikat: validPred,
+              keterangan: descVal,
+            });
+            imported++;
+          }
+
+          closeModal();
+          await loadAllData();
+          showToast(`Berhasil mengimpor ${imported} data ekstrakurikuler.`, 'success');
+          renderApp();
+        } catch (err) {
+          showToast('Gagal mengimpor file: ' + err.message, 'error');
+        } finally {
+          setLoading(false);
+        }
+      };
+    }
+
+    function openEkskulModal(item = null, defaultSiswaId = null) {
       const activeTA = getActiveTA();
+      const kls = state.kelas.find(k => String(k.id) === String(state.waliKelasId));
+      const siswaKls = kls ? state.siswa.filter(s => String(s.kelas_id) === String(kls.id)) : [];
+      const selectedSiswaId = item?.siswa_id || defaultSiswaId || siswaKls[0]?.id || '';
+
+      const existingName = item?.nama_ekskul || EKSKUL_STANDAR[0];
+      const isCustom = item && !EKSKUL_STANDAR.includes(existingName);
+
       openModal(`
         <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
           <h3 class="text-lg font-bold text-slate-900 mb-4">${item ? 'Edit' : 'Tambah'} Ekstrakurikuler</h3>
           <form id="form-ekskul" class="space-y-4">
-            ${inputField('Nama Kegiatan Ekstrakurikuler', 'ex_nama', item?.nama_ekskul || '', true)}
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Nama Siswa</label>
+              <select id="ex_siswa" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold">
+                ${siswaKls.map(s => `<option value="${s.id}" ${String(selectedSiswaId) === String(s.id) ? 'selected' : ''}>${escapeHtml(s.nama_lengkap)} (${escapeHtml(s.nisn || '-')})</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Jenis Ekstrakurikuler</label>
+              <select id="ex_jenis_select" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold">
+                ${EKSKUL_STANDAR.map(opt => `<option value="${opt}" ${!isCustom && existingName === opt ? 'selected' : ''}>${opt}</option>`).join('')}
+                <option value="__MANUAL__" ${isCustom ? 'selected' : ''}>+ Tambah Manual Jenis Ekstrakurikuler...</option>
+              </select>
+            </div>
+            <div id="ex_manual_wrap" class="${isCustom ? '' : 'hidden'}">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Nama Ekstrakurikuler Manual</label>
+              <input id="ex_nama_manual" type="text" value="${isCustom ? escapeHtml(existingName) : ''}" placeholder="Ketik nama ekstrakurikuler (mis. PMR, Futsal, Paskibra)"
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">Predikat</label>
               <select id="ex_pred" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm">
@@ -2966,22 +3434,46 @@
               </select>
             </div>
             <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Keterangan</label>
-              <textarea id="ex_ket" rows="3" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm">${escapeHtml(item?.keterangan || '')}</textarea>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Deskripsi Capaian</label>
+              <textarea id="ex_ket" rows="3" placeholder="Tuliskan deskripsi keaktifan atau capaian siswa..." class="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm">${escapeHtml(item?.keterangan || '')}</textarea>
             </div>
             <div class="flex justify-end gap-2 pt-2">
-              <button type="button" onclick="document.getElementById('modal-root').classList.add('hidden')" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-600">Batal</button>
-              <button type="submit" class="px-5 py-2 rounded-xl text-sm font-bold bg-blue-700 text-white">Simpan</button>
+              <button type="button" id="btn-cancel-ekskul" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 hover:bg-slate-200 text-slate-600">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-xl text-sm font-bold bg-blue-700 hover:bg-blue-800 text-white">Simpan</button>
             </div>
           </form>
         </div>
       `);
+
+      document.getElementById('btn-cancel-ekskul').onclick = closeModal;
+
+      const selJenis = document.getElementById('ex_jenis_select');
+      const manualWrap = document.getElementById('ex_manual_wrap');
+      const manualInp = document.getElementById('ex_nama_manual');
+
+      selJenis.onchange = () => {
+        if (selJenis.value === '__MANUAL__') {
+          manualWrap.classList.remove('hidden');
+          manualInp.required = true;
+          manualInp.focus();
+        } else {
+          manualWrap.classList.add('hidden');
+          manualInp.required = false;
+        }
+      };
+
       document.getElementById('form-ekskul').onsubmit = async (e) => {
         e.preventDefault();
+        const namaEkskul = selJenis.value === '__MANUAL__' ? manualInp.value.trim() : selJenis.value;
+        if (!namaEkskul) {
+          showToast('Nama ekstrakurikuler wajib diisi!', 'warning');
+          return;
+        }
+        const siswaIdVal = document.getElementById('ex_siswa').value;
         const payload = {
           tahun_ajaran_id: activeTA.id,
-          siswa_id: IS_PREVIEW ? Number(state.ekskulSiswaId) : state.ekskulSiswaId,
-          nama_ekskul: document.getElementById('ex_nama').value.trim(),
+          siswa_id: IS_PREVIEW ? Number(siswaIdVal) : siswaIdVal,
+          nama_ekskul: namaEkskul,
           predikat: document.getElementById('ex_pred').value,
           keterangan: document.getElementById('ex_ket').value.trim(),
         };
@@ -3215,7 +3707,7 @@
                 ${sw.foto_base64 ? `<img src="${sw.foto_base64}" style="width:100%;height:100%;object-fit:cover;" />` : 'Pas Foto<br/>3 × 4'}
               </div>
               <div style="width:65mm;font-size:10.5pt;">
-                <div>${escapeHtml(s.kecamatan || s.kota)}, ${formatTanggalIndo(sw.diterima_tanggal || ta?.tanggal_rapor)}</div>
+                <div>${escapeHtml(s.kelurahan || s.kecamatan || s.kota)}, ${formatTanggalIndo(sw.diterima_tanggal || ta?.tanggal_rapor)}</div>
                 <div>Kepala Sekolah,</div>
                 <div style="height:56px;"></div>
                 <div style="font-weight:bold;text-decoration:underline;">${escapeHtml(s.nama_kepsek)}</div>
@@ -3299,76 +3791,76 @@
               <thead>
                 <tr>
                   <th style="width:6%;">No</th>
-                  <th style="width:28%;">Kegiatan Ekstrakurikuler</th>
+                  <th style="width:30%;">Kegiatan Ekstrakurikuler</th>
                   <th style="width:16%;">Predikat</th>
-                  <th style="width:50%;">Keterangan</th>
+                  <th style="width:48%;">Keterangan</th>
                 </tr>
               </thead>
               <tbody>
-                ${ekskulSiswa.length === 0 ? `<tr><td colspan="4" style="text-align:center;">-</td></tr>` : ekskulSiswa.map((e, i) => `
+                ${ekskulSiswa.length === 0 ? `
+                  <tr><td style="text-align:center;">1</td><td>-</td><td style="text-align:center;">-</td><td>-</td></tr>
+                ` : ekskulSiswa.map((ex, i) => `
                   <tr>
                     <td style="text-align:center;">${i + 1}</td>
-                    <td>${escapeHtml(e.nama_ekskul)}</td>
-                    <td style="text-align:center;">${escapeHtml(e.predikat)}</td>
-                    <td>${escapeHtml(e.keterangan)}</td>
+                    <td>${escapeHtml(ex.nama_ekskul)}</td>
+                    <td style="text-align:center;">${escapeHtml(ex.predikat)}</td>
+                    <td>${escapeHtml(ex.keterangan || '-')}</td>
                   </tr>
                 `).join('')}
               </tbody>
             </table>
 
             <!-- C. Ketidakhadiran & D. Catatan Wali Kelas -->
-            <div style="display:flex;gap:14px;margin-top:8px;">
+            <div style="display:flex;gap:16px;align-items:flex-start;margin-top:8px;">
               <div style="width:38%;">
                 <div style="font-weight:bold;font-size:10.5pt;">C. Ketidakhadiran</div>
                 <table class="rapor-table">
-                  <tr><td>Sakit</td><td style="width:35%;text-align:center;">${cat?.sakit ?? 0} hari</td></tr>
+                  <tr><td style="width:62%;">Sakit</td><td style="text-align:center;">${cat?.sakit ?? 0} hari</td></tr>
                   <tr><td>Izin</td><td style="text-align:center;">${cat?.izin ?? 0} hari</td></tr>
                   <tr><td>Tanpa Keterangan</td><td style="text-align:center;">${cat?.alpa ?? 0} hari</td></tr>
                 </table>
               </div>
-              <div style="flex:1;">
+              <div style="width:62%;">
                 <div style="font-weight:bold;font-size:10.5pt;">D. Catatan Wali Kelas</div>
                 <div class="rapor-box">${escapeHtml(cat?.catatan_wali || '-')}</div>
               </div>
             </div>
 
-            <!-- E. Keputusan Kenaikan Kelas / Kelulusan (KHUSUS SEMESTER 2) -->
+            <!-- E. Keputusan Kenaikan Kelas / Kelulusan (HANYA MUNCUL JIKA SEMESTER === 2) -->
             ${isSem2 ? `
-              <div style="font-weight:bold;font-size:10.5pt;margin-top:4px;">E. Keputusan</div>
-              <div class="rapor-box">
-                Berdasarkan pencapaian seluruh kompetensi pada semester ganjil dan genap, peserta didik ditetapkan:<br/>
-                <strong style="font-size:11pt;">${escapeHtml(cat?.status_kenaikan || (kls?.tingkat == 9 ? 'Lulus' : `Naik ke Kelas ${Number(kls?.tingkat || 7) + 1}`))}</strong>
+              <div style="margin-top:4px;margin-bottom:12px;">
+                <div style="font-weight:bold;font-size:10.5pt;">E. Keputusan</div>
+                <div class="rapor-box" style="min-height:36px;">
+                  Berdasarkan pencapaian seluruh kompetensi, peserta didik dinyatakan: <strong>${escapeHtml(cat?.status_kenaikan || (Number(kls?.tingkat) === 9 ? 'Lulus' : `Naik ke Kelas ${Number(kls?.tingkat || 7) + 1}`))}</strong>.
+                </div>
               </div>
             ` : ''}
 
-            <!-- Blok Tanda Tangan -->
-            <table style="width:100%;margin-top:18px;font-size:10.5pt;border-collapse:collapse;">
-              <tr>
-                <td style="width:35%;vertical-align:top;">
+            <!-- Tanda Tangan 3 Pihak -->
+            <div style="margin-top:18px;font-size:10.5pt;page-break-inside:avoid;">
+              <div style="display:flex;justify-content:space-between;">
+                <div style="width:34%;">
                   <div>Mengetahui,</div>
-                  <div>Orang Tua / Wali,</div>
+                  <div>Orang Tua / Wali</div>
                   <div style="height:54px;"></div>
-                  <div>( .................................... )</div>
-                </td>
-                <td style="width:30%;"></td>
-                <td style="width:35%;vertical-align:top;">
-                  <div>${escapeHtml(s.kecamatan || s.kota)}, ${formatTanggalIndo(ta?.tanggal_rapor)}</div>
+                  <div>........................................</div>
+                </div>
+                <div style="width:36%;">
+                  <div>${escapeHtml(s.kelurahan || s.kecamatan || s.kota)}, ${formatTanggalIndo(ta?.tanggal_rapor)}</div>
                   <div>Wali Kelas,</div>
                   <div style="height:54px;"></div>
-                  <div style="font-weight:bold;text-decoration:underline;">${escapeHtml(wali?.nama_lengkap || '....................................')}</div>
+                  <div style="font-weight:bold;text-decoration:underline;">${escapeHtml(wali?.nama_lengkap || '........................................')}</div>
                   <div>NIP. ${escapeHtml(wali?.nip || '-')}</div>
-                </td>
-              </tr>
-              <tr>
-                <td colspan="3" style="text-align:center;padding-top:16px;">
-                  <div>Mengetahui,</div>
-                  <div>Kepala Sekolah,</div>
-                  <div style="height:54px;"></div>
-                  <div style="font-weight:bold;text-decoration:underline;">${escapeHtml(s.nama_kepsek)}</div>
-                  <div>NIP. ${escapeHtml(s.nip_kepsek)}</div>
-                </td>
-              </tr>
-            </table>
+                </div>
+              </div>
+              <div style="width:100%;margin:16px auto 0 auto;text-align:center;">
+                <div>Mengetahui,</div>
+                <div>Kepala Sekolah</div>
+                <div style="height:54px;"></div>
+                <div style="font-weight:bold;text-decoration:underline;">${escapeHtml(s.nama_kepsek)}</div>
+                <div>NIP. ${escapeHtml(s.nip_kepsek)}</div>
+              </div>
+            </div>
           </div>
         `;
       }
@@ -3377,31 +3869,40 @@
     }
 
     // =========================================================================
-    // BOOTSTRAP APLIKASI (CEK SESI SUPABASE SAAT IS_PREVIEW === false)
+    // BOOTSTRAP APLIKASI SAAT HALAMAN DIMUAT
     // =========================================================================
     async function init() {
+      // Muat profil sekolah awal agar layar login menampilkan nama & logo sekolah
+      try {
+        const sekolahRows = await db.selectAll('pengaturan_sekolah');
+        state.sekolah = sekolahRows[0] || null;
+      } catch (_) {}
+
       if (!IS_PREVIEW) {
-        try {
-          const { data: { session } } = await supabase.auth.getSession();
-          if (session?.user) {
-            state.user = { role: 'admin', id: session.user.id, nama: session.user.email, email: session.user.email };
-            await loadAllData();
-          } else {
-            const savedGuru = sessionStorage.getItem('erapor_guru_session');
-            if (savedGuru) {
+        // Cek sesi Admin Supabase Auth
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user) {
+          state.user = { role: 'admin', id: session.user.id, nama: session.user.email, email: session.user.email };
+          await loadAllData();
+        } else {
+          // Cek sesi Guru Mapel / Wali Kelas di sessionStorage
+          const savedGuru = sessionStorage.getItem('erapor_guru_session');
+          if (savedGuru) {
+            try {
               state.user = JSON.parse(savedGuru);
               await loadAllData();
+            } catch (_) {
+              sessionStorage.removeItem('erapor_guru_session');
             }
           }
-        } catch (err) {
-          console.error('Init session error:', err);
         }
-      } else {
-        // Muat pengaturan sekolah minimal untuk tampilan halaman login Preview
-        state.sekolah = previewStore.pengaturan_sekolah[0];
       }
       renderApp();
     }
+
+    document.getElementById('modal-root')?.addEventListener('click', (e) => {
+      if (e.target.id === 'modal-root') closeModal();
+    });
 
     window.onload = init;
   </script>
