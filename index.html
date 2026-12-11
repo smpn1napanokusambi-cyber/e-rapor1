@@ -690,7 +690,9 @@
         state.mapel = mapelRows.sort((a, b) => (a.urutan || 0) - (b.urutan || 0));
         state.penugasan_guru = penugasanRows;
         state.tujuan_pembelajaran = tpRows;
-        state.siswa = siswaRows;
+        state.siswa = siswaRows.sort((a, b) =>
+          (a.nama_lengkap || '').localeCompare(b.nama_lengkap || '', 'id', { sensitivity: 'base' })
+        );
         state.nilai = nilaiRows;
         state.catatan_rapor = catatanRows;
         state.ekstrakurikuler = ekskulRows;
@@ -741,11 +743,16 @@
       return 'perlu bimbingan';
     }
 
-    function gabungTeksTP(listDesc) {
+    function formatKalimatPredikat(predikat, listDesc) {
       if (!listDesc.length) return '';
-      if (listDesc.length === 1) return listDesc[0];
-      if (listDesc.length === 2) return `${listDesc[0]} dan ${listDesc[1]}`;
-      return `${listDesc.slice(0, -1).join(', ')}, dan ${listDesc[listDesc.length - 1]}`;
+      const awalan = predikat === 'perlu bimbingan'
+        ? 'Perlu pendampingan/penguatan lebih lanjut dalam'
+        : `Memiliki kemampuan yang ${predikat} dalam`;
+      if (listDesc.length === 1) {
+        return `${awalan} ${listDesc[0]}.`;
+      }
+      const items = listDesc.map(d => `- ${d}`).join('\n');
+      return `${awalan}:\n${items}`;
     }
 
     function generateDeskripsiOtomatis(nilaiTpObj, tpList) {
@@ -768,23 +775,19 @@
       const predTertinggi = getPredikatTP(tertinggi.score);
       const predTerendah = getPredikatTP(terendah.score);
 
-      // Jika TP tertinggi dan TP terendah berada pada predikat yang sama, gabungkan seluruh TP berpredikat tersebut dalam satu kalimat
+      // Jika TP tertinggi dan TP terendah berada pada predikat yang sama
       if (scored.length === 1 || tertinggi.tp.id === terendah.tp.id || predTertinggi === predTerendah) {
         const tpSama = scored
           .filter(item => getPredikatTP(item.score) === predTertinggi)
           .map(item => cleanDesc(item.tp.deskripsi_tp));
-        const gabungan = gabungTeksTP(tpSama);
-        const deskripsi = predTertinggi === 'perlu bimbingan'
-          ? `Perlu pendampingan/penguatan lebih lanjut dalam ${gabungan}.`
-          : `Memiliki kemampuan yang ${predTertinggi} dalam ${gabungan}.`;
         return {
           tp_tertinggi_id: tertinggi.tp.id,
           tp_terendah_id: terendah.tp.id,
-          deskripsi
+          deskripsi: formatKalimatPredikat(predTertinggi, tpSama)
         };
       }
 
-      // Jika predikat berbeda, kumpulkan semua TP yang memiliki predikat sama dengan TP tertinggi & TP terendah
+      // Jika terdapat 2 predikat yang berbeda, dipisahkan pada baris baru (\n)
       const listTertinggi = scored
         .filter(item => getPredikatTP(item.score) === predTertinggi)
         .map(item => cleanDesc(item.tp.deskripsi_tp));
@@ -792,21 +795,13 @@
         .filter(item => getPredikatTP(item.score) === predTerendah)
         .map(item => cleanDesc(item.tp.deskripsi_tp));
 
-      const gabunganTertinggi = gabungTeksTP(listTertinggi);
-      const gabunganTerendah = gabungTeksTP(listTerendah);
-
-      const kalimatTertinggi = predTertinggi === 'perlu bimbingan'
-        ? `Perlu pendampingan/penguatan lebih lanjut dalam ${gabunganTertinggi}.`
-        : `Memiliki kemampuan yang ${predTertinggi} dalam ${gabunganTertinggi}.`;
-
-      const kalimatTerendah = predTerendah === 'perlu bimbingan'
-        ? `Perlu pendampingan/penguatan lebih lanjut dalam ${gabunganTerendah}.`
-        : `Memiliki kemampuan yang ${predTerendah} dalam ${gabunganTerendah}.`;
+      const kalimatTertinggi = formatKalimatPredikat(predTertinggi, listTertinggi);
+      const kalimatTerendah = formatKalimatPredikat(predTerendah, listTerendah);
 
       return {
         tp_tertinggi_id: tertinggi.tp.id,
         tp_terendah_id: terendah.tp.id,
-        deskripsi: `${kalimatTertinggi} ${kalimatTerendah}`
+        deskripsi: `${kalimatTertinggi}\n${kalimatTerendah}`
       };
     }
 
@@ -3254,6 +3249,7 @@
 
         html += `
           <div class="rapor-sheet ${sizeClass}">
+            <div style="text-align:center;font-size:13pt;font-weight:bold;margin-bottom:14px;letter-spacing:0.5px;">LAPORAN HASIL BELAJAR</div>
             <!-- Identitas Ringkas 2 Kolom (Tanpa Kop Surat) -->
             <table class="rapor-info-table" style="margin-bottom:10px;border-bottom:1.5px solid #000;padding-bottom:6px;">
               <tr>
@@ -3291,7 +3287,7 @@
                     <td style="text-align:center;">${r.no}</td>
                     <td>${escapeHtml(r.nama)}</td>
                     <td style="text-align:center;font-weight:bold;">${escapeHtml(r.akhir)}</td>
-                    <td style="text-align:justify;">${escapeHtml(r.deskripsi)}</td>
+                    <td style="text-align:left;white-space:pre-line;">${escapeHtml(r.deskripsi)}</td>
                   </tr>
                 `).join('')}
               </tbody>
