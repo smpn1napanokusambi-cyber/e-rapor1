@@ -323,6 +323,9 @@
             bobot_sumatif: 50,
             bobot_sts: 25,
             bobot_sas: 25,
+            batas_sb: 86,
+            batas_b: 76,
+            batas_c: 66,
           }
         ],
         tahun_ajaran: [
@@ -538,7 +541,7 @@
         nama_sekolah: 'SMPN 1 Napano Kusambi', npsn: '-', nss: '-', alamat: '-', kode_pos: '-',
         kelurahan: '-', kecamatan: 'Napano Kusambi', kota: 'Kabupaten Muna Barat', provinsi: 'Sulawesi Tenggara',
         website: '-', email: '-', nama_kepsek: '-', nip_kepsek: '-',
-        logo_base64: '', logo_tutwuri_base64: '', bobot_sumatif: 50, bobot_sts: 25, bobot_sas: 25
+        logo_base64: '', logo_tutwuri_base64: '', bobot_sumatif: 50, bobot_sts: 25, bobot_sas: 25, batas_sb: 86, batas_b: 76, batas_c: 66
       };
     }
 
@@ -679,7 +682,8 @@
           db.selectAll('ekstrakurikuler'),
         ]);
 
-        state.sekolah = sekolahRows[0] || null;
+        const savedBatas = JSON.parse(localStorage.getItem('erapor_batas_predikat') || '{"batas_sb":86,"batas_b":76,"batas_c":66}');
+        state.sekolah = sekolahRows[0] ? { ...savedBatas, ...sekolahRows[0] } : null;
         state.tahun_ajaran = taRows;
         state.guru = guruRows;
         state.kelas = kelasRows;
@@ -726,6 +730,24 @@
       return Math.round(val);
     }
 
+    function getPredikatTP(nilai) {
+      const s = getSekolah();
+      const sb = Number(s.batas_sb ?? 86);
+      const b = Number(s.batas_b ?? 76);
+      const c = Number(s.batas_c ?? 66);
+      if (nilai >= sb) return 'sangat baik';
+      if (nilai >= b) return 'baik';
+      if (nilai >= c) return 'cukup';
+      return 'perlu bimbingan';
+    }
+
+    function gabungTeksTP(listDesc) {
+      if (!listDesc.length) return '';
+      if (listDesc.length === 1) return listDesc[0];
+      if (listDesc.length === 2) return `${listDesc[0]} dan ${listDesc[1]}`;
+      return `${listDesc.slice(0, -1).join(', ')}, dan ${listDesc[listDesc.length - 1]}`;
+    }
+
     function generateDeskripsiOtomatis(nilaiTpObj, tpList) {
       if (!tpList || !tpList.length) {
         return { tp_tertinggi_id: null, tp_terendah_id: null, deskripsi: '' };
@@ -743,17 +765,48 @@
       const terendah = scored[scored.length - 1];
 
       const cleanDesc = (txt) => (txt || '').trim().replace(/\.$/, '');
-      if (scored.length === 1 || tertinggi.tp.id === terendah.tp.id) {
+      const predTertinggi = getPredikatTP(tertinggi.score);
+      const predTerendah = getPredikatTP(terendah.score);
+
+      // Jika TP tertinggi dan TP terendah berada pada predikat yang sama, gabungkan seluruh TP berpredikat tersebut dalam satu kalimat
+      if (scored.length === 1 || tertinggi.tp.id === terendah.tp.id || predTertinggi === predTerendah) {
+        const tpSama = scored
+          .filter(item => getPredikatTP(item.score) === predTertinggi)
+          .map(item => cleanDesc(item.tp.deskripsi_tp));
+        const gabungan = gabungTeksTP(tpSama);
+        const deskripsi = predTertinggi === 'perlu bimbingan'
+          ? `Perlu pendampingan/penguatan lebih lanjut dalam ${gabungan}.`
+          : `Memiliki kemampuan yang ${predTertinggi} dalam ${gabungan}.`;
         return {
           tp_tertinggi_id: tertinggi.tp.id,
           tp_terendah_id: terendah.tp.id,
-          deskripsi: `Menunjukkan penguasaan yang baik dalam ${cleanDesc(tertinggi.tp.deskripsi_tp)}.`
+          deskripsi
         };
       }
+
+      // Jika predikat berbeda, kumpulkan semua TP yang memiliki predikat sama dengan TP tertinggi & TP terendah
+      const listTertinggi = scored
+        .filter(item => getPredikatTP(item.score) === predTertinggi)
+        .map(item => cleanDesc(item.tp.deskripsi_tp));
+      const listTerendah = scored
+        .filter(item => getPredikatTP(item.score) === predTerendah)
+        .map(item => cleanDesc(item.tp.deskripsi_tp));
+
+      const gabunganTertinggi = gabungTeksTP(listTertinggi);
+      const gabunganTerendah = gabungTeksTP(listTerendah);
+
+      const kalimatTertinggi = predTertinggi === 'perlu bimbingan'
+        ? `Perlu pendampingan/penguatan lebih lanjut dalam ${gabunganTertinggi}.`
+        : `Memiliki kemampuan yang ${predTertinggi} dalam ${gabunganTertinggi}.`;
+
+      const kalimatTerendah = predTerendah === 'perlu bimbingan'
+        ? `Perlu pendampingan/penguatan lebih lanjut dalam ${gabunganTerendah}.`
+        : `Memiliki kemampuan yang ${predTerendah} dalam ${gabunganTerendah}.`;
+
       return {
         tp_tertinggi_id: tertinggi.tp.id,
         tp_terendah_id: terendah.tp.id,
-        deskripsi: `Menunjukkan penguasaan yang baik dalam ${cleanDesc(tertinggi.tp.deskripsi_tp)}. Perlu pendampingan/penguatan lebih lanjut dalam ${cleanDesc(terendah.tp.deskripsi_tp)}.`
+        deskripsi: `${kalimatTertinggi} ${kalimatTerendah}`
       };
     }
 
@@ -1307,6 +1360,14 @@
                 ${inputField('STS (%)', 's_bobot_sts', s.bobot_sts ?? 25, true, 'number')}
                 ${inputField('SAS (%)', 's_bobot_sas', s.bobot_sas ?? 25, true, 'number')}
               </div>
+
+              <h3 class="text-sm font-bold text-slate-900 mt-5 mb-1">Rentang Nilai Predikat Deskripsi TP</h3>
+              <p class="text-xs text-slate-500 mb-3">Batas minimal nilai untuk predikat <b>Sangat Baik</b>, <b>Baik</b>, dan <b>Cukup</b> (di bawah batas Cukup otomatis menjadi <i>Perlu pendampingan/penguatan</i>).</p>
+              <div class="grid grid-cols-3 gap-3">
+                ${inputField('Min. Sangat Baik', 's_batas_sb', s.batas_sb ?? 86, true, 'number')}
+                ${inputField('Min. Baik', 's_batas_b', s.batas_b ?? 76, true, 'number')}
+                ${inputField('Min. Cukup', 's_batas_c', s.batas_c ?? 66, true, 'number')}
+              </div>
               <div class="mt-6 flex justify-end">
                 <button type="submit" class="px-6 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold shadow-md">
                   Simpan Pengaturan Sekolah
@@ -1344,10 +1405,18 @@
         const bSum = Number(document.getElementById('s_bobot_sum').value);
         const bSts = Number(document.getElementById('s_bobot_sts').value);
         const bSas = Number(document.getElementById('s_bobot_sas').value);
+        const bSB = Number(document.getElementById('s_batas_sb').value);
+        const bB = Number(document.getElementById('s_batas_b').value);
+        const bC = Number(document.getElementById('s_batas_c').value);
         if (bSum + bSts + bSas !== 100) {
           showToast('Total bobot Sumatif + STS + SAS harus tepat 100%!', 'warning');
           return;
         }
+        if (!(bSB > bB && bB > bC && bC >= 0)) {
+          showToast('Urutan batas nilai harus: Sangat Baik > Baik > Cukup!', 'warning');
+          return;
+        }
+        localStorage.setItem('erapor_batas_predikat', JSON.stringify({ batas_sb: bSB, batas_b: bB, batas_c: bC }));
         const payload = {
           nama_sekolah: document.getElementById('s_nama').value.trim(),
           npsn: document.getElementById('s_npsn').value.trim(),
