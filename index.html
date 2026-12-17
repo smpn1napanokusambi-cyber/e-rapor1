@@ -48,7 +48,27 @@
   <style id="dynamic-page-size">
     @page {
       size: 210mm 297mm;
-      margin: 10mm;
+      margin: 20mm 16mm 20mm 16mm;
+      @top-left { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
+      @top-center { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
+      @top-right { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
+      @bottom-left { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
+      @bottom-center { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
+      @bottom-right { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
+    }
+    @page rapor-front {
+      size: 210mm 297mm;
+      margin: 30mm;
+      @top-left { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
+      @top-center { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
+      @top-right { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
+      @bottom-left { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
+      @bottom-center { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
+      @bottom-right { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
+    }
+    @page rapor-nilai {
+      size: 210mm 297mm;
+      margin: 20mm 16mm 20mm 16mm;
       @top-left { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
       @top-center { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
       @top-right { content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important; }
@@ -143,6 +163,42 @@
       width: 215mm;
       min-height: 330mm;
     }
+    /* Margin khusus Cover, Identitas Sekolah & Biodata Siswa (3 cm semua sisi) */
+    .rapor-sheet.rapor-front {
+      padding: 30mm;
+    }
+    /* Margin khusus Halaman Nilai (Atas/Bawah 2 cm, Kiri/Kanan 1,6 cm) */
+    .rapor-sheet.rapor-nilai {
+      padding: 20mm 16mm 20mm 16mm;
+    }
+    /* Cover proporsional: atas di batas margin atas, nama tepat di tengah, bawah di batas margin bawah */
+    .rapor-sheet.rapor-cover {
+      display: grid !important;
+      grid-template-rows: 1fr auto 1fr;
+      align-items: center;
+      text-align: center;
+    }
+    .rapor-sheet.rapor-cover.size-a4 {
+      height: 297mm;
+    }
+    .rapor-sheet.rapor-cover.size-f4 {
+      height: 330mm;
+    }
+    .rapor-cover-top {
+      align-self: start;
+      justify-self: center;
+      width: 100%;
+    }
+    .rapor-cover-middle {
+      align-self: center;
+      justify-self: center;
+      width: 100%;
+    }
+    .rapor-cover-bottom {
+      align-self: end;
+      justify-self: center;
+      width: 100%;
+    }
     .rapor-table {
       width: 100%;
       border-collapse: collapse;
@@ -158,6 +214,31 @@
     }
     .rapor-table td.desc-cell {
       vertical-align: top;
+      text-align: justify;
+    }
+    .rapor-desc-line {
+      margin: 0;
+      text-align: justify;
+      overflow-wrap: break-word;
+    }
+    .rapor-desc-bullet {
+      display: flex;
+      align-items: flex-start;
+      gap: 4px;
+      margin: 0;
+    }
+    .rapor-desc-bullet + .rapor-desc-line {
+      margin-top: 2px;
+    }
+    .rapor-desc-bullet .bullet-marker {
+      flex: 0 0 auto;
+      line-height: inherit;
+    }
+    .rapor-desc-bullet .bullet-text {
+      flex: 1 1 auto;
+      min-width: 0;
+      text-align: justify;
+      overflow-wrap: break-word;
     }
     .rapor-table th {
       background-color: #F1F5F9;
@@ -175,6 +256,22 @@
       padding: 1.5px 4px;
       vertical-align: top;
     }
+    .rapor-info-identitas {
+      width: 100%;
+      margin-bottom: 6px;
+      border-bottom: 1.5px solid #000;
+    }
+    .rapor-info-identitas td.col-left-label {
+      padding-left: 0;
+      white-space: nowrap;
+    }
+    .rapor-info-identitas td.col-right-val {
+      padding-right: 0;
+      white-space: nowrap;
+    }
+    .rapor-info-identitas tr:last-child td {
+      padding-bottom: 5px;
+    }
     .rapor-box {
       border: 1px solid #000000;
       padding: 6px 8px;
@@ -183,6 +280,7 @@
       margin-bottom: 8px;
       font-size: 9.5pt;
       line-height: 1.22;
+      text-align: justify;
     }
 
     /* Responsive Print Preview Wrapper on Small Screens */
@@ -195,18 +293,31 @@
     @media print {
       html, body {
         background: #FFFFFF !important;
+        display: block !important;
+        width: 100% !important;
+        min-width: 0 !important;
         margin: 0 !important;
         padding: 0 !important;
         overflow: visible !important;
         height: auto !important;
       }
-      #app-shell {
+      #app-shell,
+      #app-shell > div,
+      #app-shell > div > div,
+      #main-scroll-area,
+      #view-content,
+      .print-preview-scroll {
         position: static !important;
         inset: auto !important;
-        overflow: visible !important;
-        height: auto !important;
-        background: #FFFFFF !important;
         display: block !important;
+        width: 100% !important;
+        max-width: none !important;
+        min-width: 0 !important;
+        height: auto !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+        background: #FFFFFF !important;
       }
       .no-print,
       #desktop-sidebar,
@@ -218,25 +329,49 @@
       #loading-overlay {
         display: none !important;
       }
-      #main-scroll-area {
-        overflow: visible !important;
-        height: auto !important;
-        padding: 0 !important;
-        margin: 0 !important;
-      }
-      .print-preview-scroll {
-        overflow: visible !important;
-        padding: 0 !important;
-      }
       .rapor-sheet {
         width: 100% !important;
+        max-width: none !important;
         min-height: auto !important;
         margin: 0 !important;
         padding: 0 !important;
         border: none !important;
         box-shadow: none !important;
+        box-sizing: border-box !important;
         page-break-after: always;
         break-after: page;
+      }
+      .rapor-sheet.rapor-front {
+        page: rapor-front;
+      }
+      .rapor-sheet.rapor-cover {
+        display: grid !important;
+        grid-template-rows: 1fr auto 1fr !important;
+        overflow: hidden !important;
+      }
+      .rapor-sheet.rapor-cover.size-a4 {
+        height: 236mm !important;   /* 297mm - 60mm margin (buffer 1mm cegah halaman kosong) */
+        min-height: 236mm !important;
+        max-height: 236mm !important;
+      }
+      .rapor-sheet.rapor-cover.size-f4 {
+        height: 269mm !important;   /* 330mm - 60mm margin (buffer 1mm cegah halaman kosong) */
+        min-height: 269mm !important;
+        max-height: 269mm !important;
+      }
+      .rapor-sheet.rapor-nilai {
+        page: rapor-nilai;
+        width: 100% !important;
+        max-width: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        box-sizing: border-box !important;
+      }
+      .rapor-sheet.rapor-nilai .rapor-table,
+      .rapor-sheet.rapor-nilai .rapor-info-table {
+        width: 100% !important;
+        max-width: none !important;
+        box-sizing: border-box !important;
       }
       .rapor-table tr,
       .rapor-box {
@@ -870,6 +1005,23 @@
         tp_terendah_id: terendah.tp.id,
         deskripsi: `${kalimatTertinggi}\n${kalimatTerendah}`
       };
+    }
+
+    function formatDeskripsiRaporHtml(text) {
+      if (!text) return '';
+      return String(text)
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map(line => {
+          const trimmed = line.trim();
+          if (!trimmed) return '<div style="height:0.4em;"></div>';
+          const bulletMatch = trimmed.match(/^([-–•])\s+(.*)$/);
+          if (bulletMatch) {
+            return `<div class="rapor-desc-bullet"><span class="bullet-marker">${escapeHtml(bulletMatch[1])}</span><span class="bullet-text">${escapeHtml(bulletMatch[2])}</span></div>`;
+          }
+          return `<div class="rapor-desc-line">${escapeHtml(trimmed)}</div>`;
+        })
+        .join('');
     }
 
     // =========================================================================
@@ -3801,13 +3953,14 @@
     function updateDynamicPageCSS() {
       const styleTag = document.getElementById('dynamic-page-size');
       if (!styleTag) return;
+      const pageSize = state.printPaper === 'F4' ? '215mm 330mm' : '210mm 297mm';
       const hideProps = `content: "" !important; color: #FFFFFF !important; opacity: 0 !important; font-size: 0 !important;`;
       const boxRule = `@top-left { ${hideProps} } @top-center { ${hideProps} } @top-right { ${hideProps} } @bottom-left { ${hideProps} } @bottom-center { ${hideProps} } @bottom-right { ${hideProps} }`;
-      if (state.printPaper === 'F4') {
-        styleTag.textContent = `@page { size: 215mm 330mm; margin: 10mm; ${boxRule} }`;
-      } else {
-        styleTag.textContent = `@page { size: 210mm 297mm; margin: 10mm; ${boxRule} }`;
-      }
+      styleTag.textContent = `
+        @page { size: ${pageSize}; margin: 20mm 16mm 20mm 16mm; ${boxRule} }
+        @page rapor-front { size: ${pageSize}; margin: 30mm; ${boxRule} }
+        @page rapor-nilai { size: ${pageSize}; margin: 20mm 16mm 20mm 16mm; ${boxRule} }
+      `;
     }
 
     function renderPrintStudio(container) {
@@ -3932,26 +4085,26 @@
       // 1. COVER RAPOR
       if (state.printParts.cover) {
         html += `
-          <div class="rapor-sheet ${sizeClass} flex flex-col justify-between text-center">
-            <div class="pt-10">
-              <img src="${logoTutWuri}" alt="Tut Wuri Handayani" style="width:110px;height:110px;object-fit:contain;margin:0 auto 28px auto;" />
+          <div class="rapor-sheet ${sizeClass} rapor-front rapor-cover">
+            <div class="rapor-cover-top">
+              <img src="${logoTutWuri}" alt="Tut Wuri Handayani" style="width:110px;height:110px;object-fit:contain;margin:0 auto 24px auto;display:block;" />
               <div style="font-size:16pt;font-weight:bold;letter-spacing:0.5px;">LAPORAN HASIL BELAJAR (RAPOR)</div>
               <div style="font-size:14pt;font-weight:bold;margin-top:6px;">PESERTA DIDIK</div>
               <div style="font-size:14pt;font-weight:bold;margin-top:4px;">SEKOLAH MENENGAH PERTAMA (SMP)</div>
             </div>
 
-            <div class="my-10">
+            <div class="rapor-cover-middle">
               <div style="font-size:11.5pt;margin-bottom:8px;">Nama Peserta Didik :</div>
-              <div style="border:1.5px solid #000;padding:10px 16px;width:78%;margin:0 auto 22px auto;font-size:13pt;font-weight:bold;text-transform:uppercase;">
+              <div style="border:1.5px solid #000;padding:10px 16px;width:84%;margin:0 auto 22px auto;font-size:13pt;font-weight:bold;text-transform:uppercase;">
                 ${escapeHtml(sw.nama_lengkap)}
               </div>
               <div style="font-size:11.5pt;margin-bottom:8px;">NIS / NISN :</div>
-              <div style="border:1.5px solid #000;padding:8px 16px;width:58%;margin:0 auto;font-size:12pt;font-weight:bold;">
+              <div style="border:1.5px solid #000;padding:8px 16px;width:62%;margin:0 auto;font-size:12pt;font-weight:bold;">
                 ${escapeHtml(sw.nis || '-')} / ${escapeHtml(sw.nisn || '-')}
               </div>
             </div>
 
-            <div class="pb-8">
+            <div class="rapor-cover-bottom">
               <div style="font-size:13pt;font-weight:bold;text-transform:uppercase;">${escapeHtml(s.nama_sekolah)}</div>
               <div style="font-size:12pt;font-weight:bold;margin-top:4px;text-transform:uppercase;">${escapeHtml(s.kota)}</div>
               <div style="font-size:11pt;font-weight:bold;margin-top:12px;">KEMENTERIAN PENDIDIKAN DASAR DAN MENENGAH</div>
@@ -3964,8 +4117,8 @@
       // 2. IDENTITAS SEKOLAH
       if (state.printParts.sekolah) {
         html += `
-          <div class="rapor-sheet ${sizeClass}">
-            <div style="text-align:center;font-size:14pt;font-weight:bold;margin-bottom:24px;padding-top:12px;">
+          <div class="rapor-sheet ${sizeClass} rapor-front">
+            <div style="text-align:center;font-size:14pt;font-weight:bold;margin-bottom:24px;padding-top:0;">
               LAPORAN HASIL BELAJAR (RAPOR)<br/>SEKOLAH MENENGAH PERTAMA (SMP)
             </div>
             <table class="rapor-info-table" style="font-size:11.5pt;line-height:2;">
@@ -3988,10 +4141,10 @@
       // 3. IDENTITAS / BIODATA PESERTA DIDIK
       if (state.printParts.siswa) {
         html += `
-          <div class="rapor-sheet ${sizeClass}">
-            <div style="text-align:center;font-size:13pt;font-weight:bold;margin-bottom:16px;">IDENTITAS PESERTA DIDIK</div>
-            <table class="rapor-info-table" style="font-size:10.5pt;line-height:1.55;">
-              <tr><td style="width:5%;">1.</td><td style="width:33%;">Nama Peserta Didik (Lengkap)</td><td style="width:3%;">:</td><td style="font-weight:bold;">${escapeHtml(sw.nama_lengkap)}</td></tr>
+          <div class="rapor-sheet ${sizeClass} rapor-front">
+            <div style="text-align:center;font-size:13pt;font-weight:bold;margin-bottom:12px;">IDENTITAS PESERTA DIDIK</div>
+            <table class="rapor-info-table" style="font-size:10pt;line-height:1.38;">
+              <tr><td style="width:5%;">1.</td><td style="width:38%;">Nama Peserta Didik (Lengkap)</td><td style="width:3%;">:</td><td style="font-weight:bold;">${escapeHtml(sw.nama_lengkap)}</td></tr>
               <tr><td>2.</td><td>NIS / NISN</td><td>:</td><td>${escapeHtml(sw.nis || '-')} / ${escapeHtml(sw.nisn || '-')}</td></tr>
               <tr><td>3.</td><td>Tempat, Tanggal Lahir</td><td>:</td><td>${escapeHtml(sw.tempat_lahir || '-')}, ${formatTanggalIndo(sw.tanggal_lahir)}</td></tr>
               <tr><td>4.</td><td>Jenis Kelamin</td><td>:</td><td>${sw.jenis_kelamin === 'P' ? 'Perempuan' : 'Laki-laki'}</td></tr>
@@ -4018,11 +4171,11 @@
               <tr><td>17.</td><td>Pekerjaan Wali Peserta Didik</td><td>:</td><td>${escapeHtml(sw.pekerjaan_wali || '-')}</td></tr>
             </table>
 
-            <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:28px;padding:0 16px;">
+            <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:18px;padding:0 4px;">
               <div style="width:30mm;height:40mm;display:flex;align-items:center;justify-content:center;overflow:hidden;">
                 ${sw.foto_base64 ? `<img src="${sw.foto_base64}" style="width:100%;height:100%;object-fit:cover;" />` : ''}
               </div>
-              <div style="width:65mm;font-size:10.5pt;">
+              <div style="width:65mm;font-size:10pt;">
                 <div>${escapeHtml(s.kelurahan || s.kecamatan || s.kota)}, ${formatTanggalIndo(sw.diterima_tanggal || ta?.tanggal_rapor)}</div>
                 <div>Kepala Sekolah,</div>
                 <div style="height:56px;"></div>
@@ -4056,25 +4209,25 @@
         const isSem2 = ta && Number(ta.semester) === 2;
 
         html += `
-          <div class="rapor-sheet ${sizeClass}">
+          <div class="rapor-sheet ${sizeClass} rapor-nilai">
             <div style="text-align:center;font-size:12pt;font-weight:bold;margin-bottom:8px;letter-spacing:0.5px;">LAPORAN HASIL BELAJAR</div>
             <!-- Identitas Ringkas 2 Kolom (Tanpa Kop Surat) -->
-            <table class="rapor-info-table" style="width:100%;margin-bottom:6px;border-bottom:1.5px solid #000;padding-bottom:4px;">
+            <table class="rapor-info-table rapor-info-identitas">
               <tr>
-                <td style="width:18%;white-space:nowrap;">Nama Peserta Didik</td><td style="width:2%;">:</td><td style="font-weight:bold;">${escapeHtml(sw.nama_lengkap)}</td>
-                <td style="width:1%;white-space:nowrap;padding-left:20px;">Kelas</td><td style="width:1%;">:</td><td style="width:1%;white-space:nowrap;padding-right:0;">${escapeHtml(kls?.nama_kelas || '-')}</td>
+                <td class="col-left-label" style="width:18%;">Nama Peserta Didik</td><td style="width:2%;">:</td><td style="font-weight:bold;">${escapeHtml(sw.nama_lengkap)}</td>
+                <td style="width:1%;white-space:nowrap;padding-left:20px;">Kelas</td><td style="width:1%;">:</td><td class="col-right-val" style="width:1%;">${escapeHtml(kls?.nama_kelas || '-')}</td>
               </tr>
               <tr>
-                <td style="white-space:nowrap;">NIS / NISN</td><td>:</td><td>${escapeHtml(sw.nis || '-')} / ${escapeHtml(sw.nisn || '-')}</td>
-                <td style="white-space:nowrap;padding-left:20px;">Fase</td><td>:</td><td style="white-space:nowrap;padding-right:0;">D</td>
+                <td class="col-left-label">NIS / NISN</td><td>:</td><td>${escapeHtml(sw.nis || '-')} / ${escapeHtml(sw.nisn || '-')}</td>
+                <td style="white-space:nowrap;padding-left:20px;">Fase</td><td>:</td><td class="col-right-val">D</td>
               </tr>
               <tr>
-                <td style="white-space:nowrap;">Sekolah</td><td>:</td><td>${escapeHtml(s.nama_sekolah)}</td>
-                <td style="white-space:nowrap;padding-left:20px;">Semester</td><td>:</td><td style="white-space:nowrap;padding-right:0;">${ta ? `${ta.semester} (${ta.semester == 1 ? 'Ganjil' : 'Genap'})` : '-'}</td>
+                <td class="col-left-label">Sekolah</td><td>:</td><td>${escapeHtml(s.nama_sekolah)}</td>
+                <td style="white-space:nowrap;padding-left:20px;">Semester</td><td>:</td><td class="col-right-val">${ta ? `${ta.semester} (${ta.semester == 1 ? 'Ganjil' : 'Genap'})` : '-'}</td>
               </tr>
               <tr>
-                <td style="white-space:nowrap;">Alamat</td><td>:</td><td>${escapeHtml(s.alamat)}</td>
-                <td style="white-space:nowrap;padding-left:20px;">Tahun Pelajaran</td><td>:</td><td style="white-space:nowrap;padding-right:0;">${escapeHtml(ta?.tahun || '-')}</td>
+                <td class="col-left-label">Alamat</td><td>:</td><td>${escapeHtml(s.alamat)}</td>
+                <td style="white-space:nowrap;padding-left:20px;">Tahun Pelajaran</td><td>:</td><td class="col-right-val">${escapeHtml(ta?.tahun || '-')}</td>
               </tr>
             </table>
 
@@ -4095,7 +4248,7 @@
                     <td style="text-align:center;">${r.no}</td>
                     <td>${escapeHtml(r.nama)}</td>
                     <td style="text-align:center;font-weight:bold;">${escapeHtml(r.akhir)}</td>
-                    <td class="desc-cell" style="text-align:left;white-space:pre-line;">${escapeHtml(r.deskripsi)}</td>
+                    <td class="desc-cell">${formatDeskripsiRaporHtml(r.deskripsi)}</td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -4120,7 +4273,7 @@
                     <td style="text-align:center;">${i + 1}</td>
                     <td>${escapeHtml(ex.nama_ekskul)}</td>
                     <td style="text-align:center;">${escapeHtml(ex.predikat)}</td>
-                    <td class="desc-cell">${escapeHtml(ex.keterangan || '-')}</td>
+                    <td class="desc-cell">${formatDeskripsiRaporHtml(ex.keterangan || '-')}</td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -4138,7 +4291,7 @@
               </div>
               <div style="width:66%;">
                 <div style="font-weight:bold;font-size:10pt;">D. Catatan Wali Kelas</div>
-                <div class="rapor-box">${escapeHtml(cat?.catatan_wali || '-')}</div>
+                <div class="rapor-box">${formatDeskripsiRaporHtml(cat?.catatan_wali || '-')}</div>
               </div>
             </div>
 
